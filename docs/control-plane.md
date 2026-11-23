@@ -1,0 +1,130 @@
+# Control plane durability
+
+Two things keep a single-control-plane cluster recoverable: a copy of etcd that
+restores, and a record of who changed what. Both are configured by cloud-init on
+the control plane only, via `/usr/local/bin/configure-backup.sh` and
+`/usr/local/bin/configure-audit.sh`. Both scripts are idempotent and both exit
+immediately on workers.
+
+Neither script replaces high availability. With one control plane the cluster
+still stops when that VM stops; see [architecture.md](architecture.md).
+
+## etcd snapshots
+
+`configure-backup.sh` installs `etcd-client`, writes
+`/usr/local/bin/etcd-snapshot.sh`, and enables `etcd-snapshot.timer`.
+
+| Item | Value |
+|---|---|
+| Schedule | every 6 hours, at `00/6:17` |
+| Destination | `/var/backups/etcd/etcd-<timestamp>.db.gz`, mode `0600` |
+| Retention | 7 days (`find -mtime +7 -delete`) |
+| Credentials | `/etc/kubernetes/pki/etcd/{ca,server}.crt|key` |
+| Timer | `Persistent=true`, so a missed run does not slip |
+
+The first snapshot is taken immediately when the script runs, so a fresh node is
+never without one.
+
+### Verify a snapshot restores
+
+`etcdctl snapshot status` alone is not a restore test. Restore the snapshot into
+a throwaway data directory with the version-matched `etcdutl`:
+
+```bash
+sudo bash -c '
+  export ETCDCTL_API=3
+  rm -rf /tmp/restore-test && mkdir -p /tmp/restore-test
+  gunzip -c /var/backups/etcd/etcd-<timestamp>.db.gz > /tmp/restore-test/snap.db
+  ctr -n k8s.io run --rm --net-host \
+    --mount type=bind,src=/tmp/restore-test,dst=/work,options=rbind:rw \
+    registry.k8s.io/etcd:3.6.8-0 restore-test \
+    etcdutl snapshot restore /work/snap.db --data-dir=/work/data
+  ls /work/data/member
+'
+```
+
+A successful run prints `restored snapshot` and leaves `member/snap/db`. The
+distro `etcdctl` 3.5 has no `snapshot restore` and no `etcdutl`, which is why the
+cluster's own etcd image is used.
+
+Restoring in place is the same command with `--data-dir=/var/lib/etcd` on a
+stopped kubelet, followed by moving `/etc/kubernetes/manifests/etcd.yaml` back in.
+
+## API server audit log
+
+`configure-audit.sh` writes `/etc/kubernetes/audit/policy.yaml` and patches
+`/etc/kubernetes/manifests/kube-apiserver.yaml`.
+
+| Flag | Value |
+|---|---|
+| `--audit-policy-file` | `/etc/kubernetes/audit/policy.yaml` |
+| `--audit-log-path` | `/var/log/kubernetes/audit.log` |
+| `--audit-log-format` | `json` |
+| `--audit-log-maxsize` | `50` (MB) |
+| `--audit-log-maxbackup` | `5` |
+
+Worst case on disk is 6 files x 50 MB, and old files rotate out.
+
+### What is recorded
+
+| Recorded | Skipped |
+|---|---|
+| Every `secrets`, `configmaps`, `serviceaccounts` access | `leases` update/patch (leader election) |
+| Every RBAC change | `selfsubjectaccessreviews`, `subjectaccessreviews`, `tokenreviews` |
+| Every mutating verb (`create`, `update`, `patch`, `delete`) | `/healthz`, `/livez`, `/readyz`, `/metrics`, `/version` |
+| Nothing else: the default rule is `None` | routine `get`/`list`/`watch` by agents |
+
+The default is deliberately `None`. Logging every read produced roughly 1.5 GB
+per day on this cluster, almost all of it agents polling `pods`, `nodes`, and
+authorization checks, which buried the events an audit trail exists for. With
+reads excluded the log grows about 1 MB per minute and stays readable.
+
+Request and response bodies are never logged. A `Secret` body in an audit log is
+the same credential leak in a different file.
+
+### The policy is read once, at startup
+
+Editing `policy.yaml` on a running node changes nothing; the API server does not
+re-read it. The script therefore stamps `AUDIT_POLICY_HASH` into the container
+`env` and lets the kubelet restart the static pod when the hash changes. Re-run
+the script after editing the policy, and expect roughly 40 seconds of API
+downtime while the pod restarts.
+
+### Two ways this has broken
+
+- **`command` versus `args`.** kubeadm writes every flag into `command` and
+  leaves `args` empty. Appending the audit flags to `args` makes the container
+  run the binary twice over and crash-loops the API server. The script keeps a
+  single list in `command` and removes `args` entirely.
+- **Mounting a directory over `/etc/kubernetes/audit`.** `kube-apiserver.yaml`
+  already mounts `/etc/kubernetes`; nesting another directory mount inside it is
+  fragile. The policy is mounted as a single file at
+  `/etc/kubernetes/audit/policy.yaml` instead.
+
+If the API server does not come back after a run, restore the backup the script
+does not make for you; keep one by hand before the first run:
+
+```bash
+sudo cp /etc/kubernetes/manifests/kube-apiserver.yaml /root/kube-apiserver.yaml.bak
+```
+
+## Reading the log
+
+```bash
+ssh ubuntu@<control-plane> 'sudo tail -f /var/log/kubernetes/audit.log' \
+  | jq -c '{verb, user: .user.username, res: .objectRef.resource, name: .objectRef.name}'
+```
+
+Who deleted a Secret:
+
+```bash
+sudo grep '"verb":"delete"' /var/log/kubernetes/audit.log \
+  | jq -c 'select(.objectRef.resource=="secrets") | {t: .requestReceivedTimestamp, u: .user.username, n: .objectRef.name}'
+```
+
+## What this still does not give you
+
+- **High availability.** One control plane remains a single point of failure.
+- **Log shipping.** The audit log lives on one VM and dies with it. Forward it
+  off-node if it has to survive.
+- **Retention beyond rotation.** 300 MB is hours, not months.

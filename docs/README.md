@@ -7,6 +7,7 @@
 | [infrastructure.md](infrastructure.md) | The `infra/` OpenTofu layout, defaults, outputs, storage, and security groups. |
 | [manual-setup.md](manual-setup.md) | Build the same cluster by hand, step by step, without OpenTofu or cloud-init. |
 | [upgrade.md](upgrade.md) | Upgrade Kubernetes, Cilium, the OpenStack CCM, and Cinder CSI, in place or by rebuilding. |
+| [control-plane.md](control-plane.md) | etcd snapshots, audit logging, and what a single control plane still does not protect against. |
 | [rebuild.md](rebuild.md) | Clean up in-cluster resources, destroy the stack, and rebuild from scratch. |
 | [tls.md](tls.md) | Terminate TLS with Cilium Gateway API and cert-manager. |
 | [observability.md](observability.md) | Metrics, logs, dashboards, resource limits, and public HTTPS access to Grafana and Hubble. |
@@ -21,11 +22,13 @@
 3. [infrastructure.md](infrastructure.md) when changing the OpenTofu configuration.
 4. [rebuild.md](rebuild.md) when the cluster needs a clean slate.
 5. [upgrade.md](upgrade.md) when moving to a newer Kubernetes or Cilium release.
-6. [tls.md](tls.md) when exposing an application over HTTPS.
-7. [observability.md](observability.md) when you want metrics and logs.
-8. [metrics-server.md](metrics-server.md) when `kubectl top` or an autoscaler is needed.
-9. [wordpress.md](wordpress.md) when you want to run a real workload on it.
-10. [rancher.md](rancher.md) when you want a UI over the cluster itself.
+6. [control-plane.md](control-plane.md) before trusting the cluster with anything
+   you cannot rebuild, or when you need to know who changed a Secret.
+7. [tls.md](tls.md) when exposing an application over HTTPS.
+8. [observability.md](observability.md) when you want metrics and logs.
+9. [metrics-server.md](metrics-server.md) when `kubectl top` or an autoscaler is needed.
+10. [wordpress.md](wordpress.md) when you want to run a real workload on it.
+11. [rancher.md](rancher.md) when you want a UI over the cluster itself.
 
 Use [manual-setup.md](manual-setup.md) as a reference for the bootstrap, or when
 building the cluster without the automation.

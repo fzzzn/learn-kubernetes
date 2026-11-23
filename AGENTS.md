@@ -89,6 +89,26 @@ published by the CCM.
   a public 6443 is a node-registration hole.
 - **`admin_cidr` defaults to `0.0.0.0/0`.** SSH and 6443 are otherwise open to
   the internet. Set it per environment; it is the only knob that closes them.
+- **The audit policy is read once, at apiserver start.** Editing
+  `/etc/kubernetes/audit/policy.yaml` alone changes nothing. `configure-audit.sh`
+  stamps `AUDIT_POLICY_HASH` into the container env to force the restart; re-run
+  the script, and expect ~40s of API downtime. kubeadm keeps every flag in
+  `command` with `args` empty, so appending to `args` crash-loops the API server
+  (it ran the binary twice). Mount the policy as a single file, not a directory
+  over `/etc/kubernetes/audit` -- `/etc/kubernetes` is already a mount.
+- **Audit policy default must stay `None`.** Logging every verb, or leaving a
+  trailing `- level: Metadata`, produced ~1.5 GB/day here, almost all of it
+  lease updates and agent reads. Those drowned the events the log exists for.
+  Exclude leases, authorization probes, and health endpoints; keep every secret,
+  RBAC, and mutating-verb record. Audit log rotation is 50 MB x 5 + current.
+- **The distro `etcdctl` cannot restore.** 3.5 ships without
+  `snapshot restore` and without `etcdutl`. Verify snapshots with the cluster's
+  own image: `ctr run --rm ... registry.k8s.io/etcd:3.6.8-0 etcdutl snapshot
+  restore`. `snapshot status` alone is not a restore test.
+- **An apiserver restart breaks cert-manager until its pods are recreated.** It
+  caches a failed `10.96.0.1:443` connection and stays in `CrashLoopBackOff`
+  long after the API is healthy. `kubectl -n cert-manager delete pod` is the fix,
+  not a chart reinstall. Same symptom for `cainjector` and `gitjob`.
 
 ## Teardown and rebuild order
 
