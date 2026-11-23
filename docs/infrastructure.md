@@ -204,12 +204,18 @@ ssh fauzan@<floating-ip>
 ```
 
 Workers get a floating IP only when `worker_floating_ips` is `true`, which is
-the default. Set it to `false` in `terraform.tfvars` to save public addresses
-and reach workers through the control plane instead:
+the variable default (this environment sets it `false`). Set it to `false` in
+`terraform.tfvars` to save public addresses and reach workers through the
+control plane instead:
 
 ```bash
 ssh -J fauzan@<control-plane-floating-ip> fauzan@192.168.10.11
 ```
+
+The jump host needs a usable private key for the worker; an agent-forwarded key
+works, and so does a key on disk. Without one the worker answers
+`Permission denied (publickey,password)` even though the port is open, which
+looks like a firewall problem and is not.
 
 Disabling the worker floating IPs replaces the worker instances once, because
 the address is part of each node's `user_data`. The boot volumes are reused, so

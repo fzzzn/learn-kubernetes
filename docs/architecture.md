@@ -57,8 +57,9 @@ Managed per workload, outside the node network:
 
 The control plane always gets a floating IP for SSH, and it is added to the API
 server certificate SANs so `kubectl` works from outside. Workers get one only
-when `worker_floating_ips = true` (the default); without it, reach them through
-the control plane with `ssh -J`.
+when `worker_floating_ips = true` (the variable default; this environment sets
+it `false`); without it, reach them through the control plane with `ssh -J`,
+which needs a forwarded or on-disk key for the worker.
 
 ### Kubernetes layer
 

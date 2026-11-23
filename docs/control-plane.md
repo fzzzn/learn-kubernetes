@@ -122,6 +122,31 @@ kubectl get --raw /api/v1/nodes/kube-control-plane/proxy/configz \
 A 60 second cap trades a little retry pressure for a much shorter recovery. A
 genuinely broken pod still backs off, just no further than a minute.
 
+### Measured tradeoff
+
+A pod that exits immediately, so the backoff ceiling is all that is left:
+
+| Attempt | Gap before it |
+|---|---|
+| 1, 2 | 1 s |
+| 3 | 15 s |
+| 4 | 29 s |
+| 5 | 55 s |
+| 6 onward | 76 s, 73 s, 69 s, 61 s |
+
+The gaps stop growing at about a minute. With the kubelet default they would
+have kept doubling to 5 minutes, so a permanently broken pod now gets roughly
+five times more retry attempts per hour. That is the whole trade: faster
+recovery for a workload that was fine, more log noise and more restart churn
+from one that is genuinely broken.
+
+Nothing else changes. Backoff still resets after the container stays up, it is
+still per container, and a pod that is healthy never sees it.
+
+If a broken workload is flooding the log, raise `maxContainerRestartPeriod`
+rather than removing it; a cap of 5 minutes is the kubelet default and remains
+reasonable once recovery time stops mattering.
+
 ### Two ways this has broken
 
 - **`command` versus `args`.** kubeadm writes every flag into `command` and
