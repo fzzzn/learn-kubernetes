@@ -105,10 +105,18 @@ published by the CCM.
   `snapshot restore` and without `etcdutl`. Verify snapshots with the cluster's
   own image: `ctr run --rm ... registry.k8s.io/etcd:3.6.8-0 etcdutl snapshot
   restore`. `snapshot status` alone is not a restore test.
-- **An apiserver restart breaks cert-manager until its pods are recreated.** It
-  caches a failed `10.96.0.1:443` connection and stays in `CrashLoopBackOff`
-  long after the API is healthy. `kubectl -n cert-manager delete pod` is the fix,
-  not a chart reinstall. Same symptom for `cainjector` and `gitjob`.
+- **An apiserver restart makes ~14 workloads crash-loop once, then recover.**
+  They hold a failed `10.96.0.1:443` connection and exit; the delay before they
+  retry is kubelet's crash backoff, which kubelet caps at 5 minutes by default.
+  With `crashLoopBackOff.maxContainerRestartPeriod: 60s` (set in the
+  KubeletConfiguration rendered by cloud-init) they all recover on their own in
+  about 70 seconds; no `delete pod` is needed. The cap lives in
+  `/var/lib/kubelet/config.yaml`, NOT in the `kubelet-config` ConfigMap alone:
+  patching the ConfigMap and restarting kubelet changes nothing. Run
+  `kubeadm upgrade node phase kubelet-config` (then restart kubelet) on every
+  node, and confirm with `kubectl get --raw
+  /api/v1/nodes/<node>/proxy/configz`. If pods still sit for minutes after an
+  apiserver restart, this setting is why.
 
 ## Teardown and rebuild order
 

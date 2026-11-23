@@ -245,8 +245,7 @@ write_files:
       apiServer:
         certSANs:
           - ${control_plane_ip}
-          - ${floating_ip}
-      # kubeadm binds these metrics endpoints to 127.0.0.1; Prometheus scrapes
+          - ${floating_ip}      # kubeadm binds these metrics endpoints to 127.0.0.1; Prometheus scrapes
       # them over the node IP, so rebind them to all interfaces.
       controllerManager:
         extraArgs:
@@ -261,6 +260,15 @@ write_files:
           extraArgs:
             - name: listen-metrics-urls
               value: http://0.0.0.0:2381
+      ---
+      apiVersion: kubelet.config.k8s.io/v1beta1
+      kind: KubeletConfiguration
+      # kubelet's default backoff doubles to a 5 minute ceiling. A 40 second
+      # apiserver restart leaves the CCM, cert-manager, and Fleet containers
+      # crash-looping for ~5 minutes before they even try again. 60s keeps
+      # the retry pressure sane without hammering a genuinely broken pod.
+      crashLoopBackOff:
+        maxContainerRestartPeriod: 60s
       KUBEADM
           chmod 0600 /etc/kubernetes/kubeadm-init.yaml
 

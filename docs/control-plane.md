@@ -90,6 +90,38 @@ re-read it. The script therefore stamps `AUDIT_POLICY_HASH` into the container
 the script after editing the policy, and expect roughly 40 seconds of API
 downtime while the pod restarts.
 
+### What the restart costs downstream
+
+Every API server restart makes about 14 workloads crash once: the CCM,
+cert-manager and its cainjector, the Rancher and Fleet controllers, gitjob,
+helmops, capi, kube-state-metrics, and cilium-operator. They hold a failed
+connection to the `kubernetes` ClusterIP and exit.
+
+They recover by themselves; the only question is how long kubelet waits before
+the next attempt. Kubelet's backoff doubles up to a five minute ceiling, which
+is why these pods used to sit in `CrashLoopBackOff` long after the API was
+healthy and looked stuck.
+
+The bootstrap now sets `crashLoopBackOff.maxContainerRestartPeriod: 60s` in the
+KubeletConfiguration. Measured on this cluster: API down 37 seconds, all 14
+workloads back with zero manual intervention after 72 seconds.
+
+Two things to know if you change it:
+
+- The value is read from `/var/lib/kubelet/config.yaml`, not from the
+  `kubelet-config` ConfigMap. Patching the ConfigMap and restarting kubelet
+  alone changes nothing; run `kubeadm upgrade node phase kubelet-config` on each
+  node, then restart kubelet.
+- Confirm what a node actually runs, rather than trusting the file:
+
+```bash
+kubectl get --raw /api/v1/nodes/kube-control-plane/proxy/configz \
+  | jq .kubeletconfig.crashLoopBackOff
+```
+
+A 60 second cap trades a little retry pressure for a much shorter recovery. A
+genuinely broken pod still backs off, just no further than a minute.
+
 ### Two ways this has broken
 
 - **`command` versus `args`.** kubeadm writes every flag into `command` and
