@@ -92,9 +92,41 @@ kube-state-metrics:
       memory: 192Mi
 
 prometheus-node-exporter:
+  # Read custom `.prom` metrics written on the host (such as etcd-snapshot.sh);
+  # DirectoryOrCreate creates the directory cleanly on workers too.
+  extraArgs:
+    - --collector.textfile.directory=/var/lib/node_exporter/textfile_collector
+  extraHostVolumeMounts:
+    - name: textfile-collector
+      hostPath: /var/lib/node_exporter/textfile_collector
+      mountPath: /var/lib/node_exporter/textfile_collector
+      readOnly: true
+      type: DirectoryOrCreate
   resources:
     requests:
       cpu: 10m
       memory: 16Mi
     limits:
       memory: 128Mi
+
+additionalPrometheusRulesMap:
+  etcd-backup:
+    groups:
+      - name: etcd-backup
+        rules:
+          - alert: EtcdSnapshotStale
+            expr: time() - etcd_snapshot_last_success_timestamp_seconds > 28800
+            for: 15m
+            labels:
+              severity: warning
+            annotations:
+              summary: "etcd snapshot on {{ $labels.instance }} is older than 8 hours"
+              description: "etcd-snapshot.timer runs every 6 hours; check `systemctl status etcd-snapshot.service` on the control plane."
+          - alert: EtcdSnapshotTooSmall
+            expr: etcd_snapshot_last_size_bytes < 1048576
+            for: 5m
+            labels:
+              severity: critical
+            annotations:
+              summary: "etcd snapshot on {{ $labels.instance }} is suspiciously small"
+              description: "Last compressed etcd snapshot was {{ $value }} bytes (< 1 MiB); verify snapshot integrity."

@@ -9,6 +9,12 @@ loki:
     replication_factor: 1
   storage:
     type: filesystem
+  # Keep 7 days of logs so the 10Gi Cinder volume does not fill indefinitely.
+  limits_config:
+    retention_period: 168h
+  compactor:
+    retention_enabled: true
+    delete_request_store: filesystem
   schemaConfig:
     configs:
       - from: "2024-04-01"
@@ -61,6 +67,10 @@ gateway:
 # canary means writes are failing. It runs one pod per node by default; the
 # chart sets no resources.
 lokiCanary:
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
   resources:
     requests:
       cpu: 5m
