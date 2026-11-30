@@ -75,11 +75,14 @@ openstack loadbalancer list
 Uninstall the stack that owns the claims before deleting the claims themselves.
 A PVC carries the `pvc-protection` finalizer until no pod mounts it, so deleting
 it while Prometheus or Loki still runs leaves every claim in `Terminating`, and
-the next command waits forever for them to go:
+the next command waits forever for them to go (`scripts/pre-destroy.sh` runs the
+full Gateway, LoadBalancer, release, namespace, and PVC cleanup below):
 
 ```bash
 helm -n monitoring uninstall alloy loki kube-prometheus-stack
+helm -n cattle-system uninstall rancher
 kubectl delete namespace monitoring wordpress
+kubectl delete namespace $(kubectl get ns -o name | grep '^namespace/cattle-' | cut -d/ -f2)
 ```
 
 Deleting the `wordpress` namespace also removes its routes, and Cilium drops
@@ -193,12 +196,14 @@ floating IP, so refresh it before running `kubectl`.
 ## Reinstall in-cluster add-ons
 
 `destroy` + `apply` replaces the VMs, so every resource stored inside the
-cluster is gone. These add-ons are not part of the bootstrap:
+cluster is gone. Run `scripts/install-addons.sh --with-wordpress --with-rancher`
+or follow the individual guides below:
 
 | Add-on | Install guide |
 |---|---|
-| Gateway API CRDs, Cilium `gatewayAPI.enabled`, cert-manager | [tls.md](tls.md) |
-| Grafana, Prometheus, Loki, Alloy, and the public Gateway for Grafana and Hubble | [observability.md](observability.md) |
+| cert-manager (Gateway API CRDs and Cilium `gatewayAPI.enabled` are already enabled at bootstrap when `kube_proxy_replacement = true`) | [tls.md](tls.md) |
+| Grafana, Prometheus, Loki, Alloy, ServiceMonitors, and the public Gateway | [observability.md](observability.md) |
+| Cilium metadata, control-plane metrics, and workload network policies | [security.md](security.md) |
 | metrics-server, for `kubectl top` and HPA | [metrics-server.md](metrics-server.md) |
 | WordPress and MariaDB | [wordpress.md](wordpress.md) |
 | Rancher server | [rancher.md](rancher.md) |

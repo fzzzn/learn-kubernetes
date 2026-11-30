@@ -89,16 +89,16 @@ cloud-init runs on every node at first boot
   +- kubelet, kubeadm, kubectl 1.36.6 (held)
   |
   +- control plane
-  |    +- kubeadm init --config          -> /etc/kubernetes/admin.conf
+  |    +- write pre-generated CA + audit policy -> kubeadm init --config
   |    +- kubeadm token create <token>   -> lets workers join
   |    +- /etc/kubernetes/cloud.conf     -> Secret kube-system/cloud-config
-  |    +- cilium install + DaemonSet rollout
+  |    +- Gateway API CRDs + cilium install + DaemonSet rollout
   |    +- helm install CCM (node, node-lifecycle, service)
   |    +- helm install Cinder CSI
-  |    +- cilium status --wait
+  |    +- scale/patch CoreDNS + PDB + wait for Ready nodes + cilium status
   |
   +- workers
-       +- kubeadm join --config, retried until the API and token are ready
+       +- verify CA hash + kubeadm join --config, retried until ready
 ```
 
 ### Traffic flows
@@ -209,7 +209,7 @@ Their install steps are in [tls.md](tls.md), [observability.md](observability.md
 | `kubeletExtraArgs` | List of `{name, value}` passed to kubelet; sets `cloud-provider=external`. |
 | `extraArgs` | List of `{name, value}` that overrides control-plane or etcd flags; used to expose their metrics. |
 | Bootstrap token | Short-lived credential that lets workers join. |
-| `kubeProxyReplacement=false` | Cilium leaves Service handling to kube-proxy; `kube_proxy_replacement = true` reverses this. |
+| `kubeProxyReplacement=true` | Cilium handles Service and Gateway API traffic in eBPF (default; `false` leaves Service handling to kube-proxy). |
 | Cluster-pool IPAM | Cilium allocates pod IPs from `clusterPoolIPv4PodCIDRList`. |
 | Cilium agent / operator | Per-node datapath agent and cluster-wide controller. |
 | cilium-envoy | Envoy daemon used for L7 policy and ingress features. |

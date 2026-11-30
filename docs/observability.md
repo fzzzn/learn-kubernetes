@@ -36,18 +36,25 @@ kubectl create namespace monitoring
 
 helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
   --namespace monitoring \
+  --version 93.5.0 \
   --values manifests/observability/kube-prometheus-stack-values.yaml
 
 helm upgrade --install loki grafana/loki \
   --namespace monitoring \
+  --version 7.7.0 \
   --values manifests/observability/loki-values.yaml
 
 helm upgrade --install alloy grafana/alloy \
   --namespace monitoring \
+  --version 1.16.0 \
   --values manifests/observability/alloy-values.yaml
 
 kubectl apply -f manifests/observability/dashboards/
+kubectl apply -f manifests/observability/servicemonitors.yaml
 ```
+
+`scripts/install-addons.sh` runs these pinned commands alongside `cert-manager`,
+`metrics-server`, and the Cilium network policies.
 
 The Loki chart ships ten official dashboards (Writes, Reads, Chunks,
 Operational, and so on) plus their recording rules. The `alloy-dashboard`
@@ -151,12 +158,14 @@ repository and never commit the real password.
 - **Dashboards** contain the Kubernetes and node dashboards, the ten Loki
   dashboards, and the `Alloy` dashboard.
 - **Explore** with the `Loki` datasource: `{namespace="kube-system"}` shows logs
-  from the control-plane components.
-- **Explore** with the `Prometheus` datasource: `up` shows every scrape target.
+  from the control-plane components, and `{job="kube-apiserver-audit"}` shows
+  API server audit records shipped from `/var/log/kubernetes/audit.log`.
+- **Explore** with the `Prometheus` datasource: `up` shows every scrape target,
+  including Cilium, Hubble, and cert-manager from `servicemonitors.yaml`.
 
 ## Expose Grafana and Hubble with Gateway API
 
-`manifests/observability/gateway.yaml` publishes all three hostnames through one
+`manifests/observability/gateway.yaml` publishes all four hostnames through one
 Cilium Gateway, so they share a single Octavia load balancer and floating IP:
 
 | Hostname | Backend |
@@ -164,6 +173,7 @@ Cilium Gateway, so they share a single Octavia load balancer and floating IP:
 | `grafana.local.my.id` | `kube-prometheus-stack-grafana` |
 | `hubble.local.my.id` | `hubble-auth`, an nginx proxy in front of `hubble-ui` |
 | `wordpress.local.my.id` | `wordpress` in the `wordpress` namespace |
+| `rancher.local.my.id` | `rancher` in the `cattle-system` namespace |
 
 This needs the Gateway API CRDs, `gatewayAPI.enabled=true`, and cert-manager with
 `config.gatewayAPI.enabled=true`, as described in [tls.md](tls.md). It also needs
@@ -291,17 +301,19 @@ Octavia load balancer behind it.
 
 ## Notes
 
-- Prometheus keeps 7 days of metrics. Raise `retention` and the volume size in
-  the values file if you need more.
+- Prometheus and Loki both keep 7 days of data (`retention: 7d` and
+  `retention_period: 168h` with the Loki compactor enabled). Raise both settings
+  and the PVC sizes in the values files if you need more.
+- Alloy tolerates the `control-plane` taint and filters pod discovery to
+  `spec.nodeName = $K8S_NODE_NAME`, so every node ships its own pods once rather
+  than duplicating streams across DaemonSet replicas.
 - Loki runs in single-binary mode with filesystem storage, which is enough for a
   lab. A production setup uses object storage and the scalable deployment mode.
-- Loki and Alloy are scraped through ServiceMonitors labelled
-  `release: kube-prometheus-stack`. That label must match the Helm release name
-  of the Grafana stack; if you rename it, update the values files and the
-  Prometheus `serviceMonitorSelector` together.
+- Loki, Alloy, Cilium, and cert-manager are scraped through ServiceMonitors and
+  PodMonitors labelled `release: kube-prometheus-stack`. That label must match
+  the Helm release name of the Grafana stack; if you rename it, update the
+  values files and `servicemonitors.yaml` together.
 - The values file sets `grafana.ini.server.root_url` to the public hostname, so
   links in alerts and emails work. Change it if you use a different domain.
 - All public hostnames share one Octavia load balancer and floating IP. Each
   additional Gateway costs another pair, so check your quota before adding one.
-- The commands do not pin chart versions. Add `--version <chart-version>` to
-  each install for reproducible upgrades.

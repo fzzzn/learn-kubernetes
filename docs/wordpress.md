@@ -68,8 +68,8 @@ kubectl -n wordpress exec deploy/wordpress-mariadb -- sh -c \
 
 ## Upgrade
 
-1. Change the `image` tag. `latest` moves on its own; pin `7.1.5-apache` for
-   reproducible redeploys.
+1. Bump the pinned `image` tag in `manifests/wordpress/wordpress.yaml` (currently
+   `wordpress:7.1.5-apache`) and apply the Deployment.
 2. `kubectl -n wordpress rollout status deploy/wordpress`
 3. Run the database upgrade if the new version needs one. WordPress reports
    `Database Update Required` in `/wp-admin/` and refuses to serve until it runs:

@@ -15,6 +15,7 @@ upgrade always starts by changing a pin.
 | `kubernetes_version` | kubelet, kubeadm, kubectl | `1.36.6` |
 | `cilium_version` | Cilium | `v1.20.5` |
 | `cilium_cli_version` | Cilium CLI | `v0.20.3` |
+| `gateway_api_version` | Gateway API standard CRDs | `v1.6.3` |
 | `helm_version` | Helm | `v3.19.0` |
 | `openstack_cloud_provider_chart_version` | OpenStack CCM and Cinder CSI charts | `2.36.5` |
 
@@ -169,6 +170,11 @@ kubectl -n kube-system create poddisruptionbudget coredns \
 
 Without this, all CoreDNS replicas can land on one node again and a single node
 failure takes cluster DNS down with it.
+
+On clusters built before the audit flags moved into `ClusterConfiguration`,
+`kubeadm upgrade apply` also rewrites `/etc/kubernetes/manifests/kube-apiserver.yaml`
+without the audit arguments. Re-run `/usr/local/bin/configure-audit.sh` on those
+clusters so audit logging continues after the upgrade.
 
 ### 2. Cilium
 

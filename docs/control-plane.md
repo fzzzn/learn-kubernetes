@@ -25,6 +25,13 @@ still stops when that VM stops; see [architecture.md](architecture.md).
 The first snapshot is taken immediately when the script runs, so a fresh node is
 never without one.
 
+Each run also writes `etcd_snapshot_last_success_timestamp_seconds` and
+`etcd_snapshot_last_size_bytes` to `/var/lib/node_exporter/textfile_collector/etcd_snapshot.prom`,
+which `prometheus-node-exporter` scrapes (`EtcdSnapshotStale` fires if no
+snapshot succeeds within 8 hours). To ship snapshots off-node (for example to
+OpenStack Swift or S3), place an executable script at
+`/etc/etcd-backup-upload.sh`; `etcd-snapshot.sh` passes the `.db.gz` path as `$1`.
+
 ### Verify a snapshot restores
 
 `etcdctl snapshot status` alone is not a restore test. Restore the snapshot into
@@ -84,11 +91,16 @@ the same credential leak in a different file.
 
 ### The policy is read once, at startup
 
+On first boot `configure-audit.sh` runs before `kubeadm init` and writes
+`policy.yaml`, while `ClusterConfiguration` in `kubeadm-init.yaml` declares the
+audit `extraArgs` and `extraVolumes` natively. That avoids a post-boot API
+restart and ensures `kubeadm upgrade apply` preserves audit logging.
+
 Editing `policy.yaml` on a running node changes nothing; the API server does not
-re-read it. The script therefore stamps `AUDIT_POLICY_HASH` into the container
-`env` and lets the kubelet restart the static pod when the hash changes. Re-run
-the script after editing the policy, and expect roughly 40 seconds of API
-downtime while the pod restarts.
+re-read it. Re-running `configure-audit.sh` afterwards stamps
+`AUDIT_POLICY_HASH` into the container `env` and lets kubelet restart the static
+pod when the hash changes. Expect roughly 40 seconds of API downtime while the
+pod restarts.
 
 ### What the restart costs downstream
 
@@ -168,7 +180,7 @@ sudo cp /etc/kubernetes/manifests/kube-apiserver.yaml /root/kube-apiserver.yaml.
 ## Reading the log
 
 ```bash
-ssh ubuntu@<control-plane> 'sudo tail -f /var/log/kubernetes/audit.log' \
+ssh fauzan@<control-plane> 'sudo tail -f /var/log/kubernetes/audit.log' \
   | jq -c '{verb, user: .user.username, res: .objectRef.resource, name: .objectRef.name}'
 ```
 
@@ -179,9 +191,14 @@ sudo grep '"verb":"delete"' /var/log/kubernetes/audit.log \
   | jq -c 'select(.objectRef.resource=="secrets") | {t: .requestReceivedTimestamp, u: .user.username, n: .objectRef.name}'
 ```
 
+When the observability stack is installed, Alloy on the control plane tails
+`/var/log/kubernetes/audit.log` into Loki under `{job="kube-apiserver-audit"}`
+with 7-day retention (see [observability.md](observability.md)).
+
 ## What this still does not give you
 
 - **High availability.** One control plane remains a single point of failure.
-- **Log shipping.** The audit log lives on one VM and dies with it. Forward it
-  off-node if it has to survive.
-- **Retention beyond rotation.** 300 MB is hours, not months.
+- **Off-cluster etcd storage by default.** Snapshots stay on `/var/backups/etcd`
+  unless `/etc/etcd-backup-upload.sh` is configured to copy them to external
+  object storage.
+- **Long-term archival.** On-disk audit rotation is 300 MB and Loki keeps 7 days.

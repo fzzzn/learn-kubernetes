@@ -26,8 +26,9 @@ the cluster; the default `0.0.0.0/0` exposes both to the internet. See
 The control plane initializes with kubeadm and installs:
 
 - Cilium through the Cilium CLI, with its pod CIDR kept in sync with
-  `pod_network_cidr`. The default `kube_proxy_replacement = false` leaves
-  Service traffic to kube-proxy; `true` removes kube-proxy and enables Hubble.
+  `pod_network_cidr`. The default `kube_proxy_replacement = true` skips
+  kube-proxy, installs the Gateway API CRDs, and enables Gateway API and Hubble;
+  `false` leaves Service traffic to kube-proxy.
 - `openstack-cloud-controller-manager`, which initializes nodes with their
   OpenStack provider IDs and removes the external-cloud-provider taint.
 - `openstack-cinder-csi`, which provisions Cinder volumes through the

@@ -26,6 +26,8 @@ through cloud-init; no manual post-boot step is required.
 | [docs/infrastructure.md](docs/infrastructure.md) | OpenTofu layout and operations. |
 | [docs/manual-setup.md](docs/manual-setup.md) | Build the cluster by hand. |
 | [docs/upgrade.md](docs/upgrade.md) | Upgrade Kubernetes, Cilium, and the OpenStack add-ons. |
+| [docs/control-plane.md](docs/control-plane.md) | etcd snapshots, audit logging, and control-plane recovery. |
+| [docs/security.md](docs/security.md) | Metadata blocking, CA-verified joins, network policies, and Pod Security. |
 | [docs/rebuild.md](docs/rebuild.md) | Tear down and rebuild. |
 | [docs/tls.md](docs/tls.md) | Terminate TLS with Cilium Gateway API and cert-manager. |
 | [docs/observability.md](docs/observability.md) | Grafana, Prometheus, Loki, Alloy, and Hubble access over HTTPS. |
@@ -41,11 +43,13 @@ infra/                    OpenTofu configuration
   cloud-init/             First-boot node bootstrap
   *.tf                    Network, compute, security, variables, outputs
 manifests/                Manifests for optional add-ons and workloads
-  observability/          Grafana, Prometheus, Loki, Alloy
+  observability/          Grafana, Prometheus, Loki, Alloy, ServiceMonitors
     dashboards/           Grafana dashboard ConfigMaps
+  security/               Cilium cluster-wide and workload network policies
   wordpress/              WordPress and MariaDB, with its HTTPRoutes
   rancher/                Rancher server values and its HTTPRoutes
   metrics-server/         metrics API for kubectl top and HPA
+scripts/                  Helper scripts for add-on install and pre-destroy cleanup
 ```
 
 ## References

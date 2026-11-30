@@ -47,23 +47,22 @@ kubectl apply --server-side \
 
 ### Cilium Gateway API
 
-The bootstrap installs Cilium without Gateway API, and the chart default is
-`gatewayAPI.enabled: false`. Install the CRDs first, then enable it. The
-upgrade reuses the existing values, so the kube-proxy-free settings, the API
-server address, and Hubble stay as they are.
+When `kube_proxy_replacement = true` (the default in `infra/variables.tf`), the
+bootstrap already applies the Gateway API CRDs (`gateway_api_version`) and
+passes `gatewayAPI.enabled=true` to `cilium install`. Verify that the
+`cilium` GatewayClass exists:
 
-Check that kube-proxy replacement is already on:
+```bash
+kubectl get gatewayclass
+```
+
+Only run the manual Helm upgrade below on an older cluster that was bootstrapped
+before `gatewayAPI.enabled=true` was added to cloud-init:
 
 ```bash
 kubectl -n kube-system exec ds/cilium -- cilium-dbg status --brief
-```
+# Must report `KubeProxyReplacement: True`; otherwise rebuild with `kube_proxy_replacement = true`.
 
-The output must contain `KubeProxyReplacement: True`. If it says `Disabled`,
-stop here: set `kube_proxy_replacement = true` and rebuild before enabling
-Gateway API. Switching in place is not supported, see
-[infrastructure.md](infrastructure.md).
-
-```bash
 helm repo add cilium https://helm.cilium.io
 helm repo update
 
@@ -78,16 +77,6 @@ kubectl -n kube-system rollout restart daemonset/cilium
 kubectl -n kube-system rollout status daemonset/cilium --timeout=10m
 ```
 
-Cilium creates a GatewayClass named `cilium`:
-
-```bash
-kubectl get gatewayclass
-```
-
-The bootstrap does not enable Gateway API, so after a `tofu destroy` + `apply`
-repeat this section. It is the only part of the TLS setup that is not
-reproducible from `infra/`.
-
 ### cert-manager
 
 ```bash
@@ -96,6 +85,7 @@ helm repo update
 
 helm upgrade --install cert-manager jetstack/cert-manager \
   --namespace cert-manager --create-namespace \
+  --version v1.21.3 \
   --set crds.enabled=true \
   --set config.gatewayAPI.enabled=true
 ```

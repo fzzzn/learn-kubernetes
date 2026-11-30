@@ -11,15 +11,16 @@ bootstrap flow, and the operational commands.
 
 ## Layout
 
-- `infra/providers.tf` - OpenTofu and provider configuration, including generated VM passwords.
-- `infra/variables.tf` - Deployment inputs and defaults.
+- `infra/providers.tf` - OpenTofu and provider configuration, including generated VM passwords and the cluster CA.
+- `infra/variables.tf` - Deployment inputs, defaults, and CIDR/version validations.
+- `infra/terraform.tfvars.example` - Starter template for `infra/terraform.tfvars`.
 - `infra/network.tf` - Private network, subnet, router, and floating IP allocation.
 - `infra/compute.tf` - Kubernetes nodes, boot volumes, and floating IP associations.
 - `infra/security.tf` - Cluster, control-plane, and NodePort security groups.
 - `infra/outputs.tf` - Network, node IP, floating IP, ID, and password outputs.
-- `infra/cloud-init/kubernetes.yaml` - First-boot bootstrap for the `fauzan` user,
-  containerd, kubeadm, Cilium, the OpenStack CCM with Octavia load balancers,
-  and Cinder CSI.
+- `infra/cloud-init/kubernetes.yaml` - First-boot bootstrap for the configured SSH user,
+  containerd, kubeadm, Gateway API CRDs, Cilium, the OpenStack CCM with Octavia
+  load balancers, and Cinder CSI.
 
 ## Cluster Defaults
 
@@ -44,10 +45,13 @@ the Cilium CLI. Workers retry `kubeadm join` against the control-plane private
 IP until the API server is reachable and the token exists.
 
 Cilium is installed with `kubeProxyReplacement` set from
-`kube_proxy_replacement`. The default `false` keeps kube-proxy in charge of
-Service traffic. Setting it to `true` runs `kubeadm init` with
+`kube_proxy_replacement` (default `true`), which runs `kubeadm init` with
 `--skip-phases=addon/kube-proxy`, points Cilium at the control-plane address
-(`k8sServiceHost`/`k8sServicePort`), and enables Hubble (relay and UI).
+(`k8sServiceHost`/`k8sServicePort`), installs the Gateway API CRDs
+(`gateway_api_version`), and enables Gateway API, Hubble (relay, UI, and
+OpenMetrics), and Cilium Prometheus metrics. Setting `kube_proxy_replacement` to
+`false` leaves kube-proxy in charge of Service traffic and disables Hubble and
+Gateway API.
 
 kubeadm binds the controller-manager and scheduler metrics to `127.0.0.1` and
 does not expose etcd metrics, so nothing outside the node can scrape them. The
@@ -230,8 +234,10 @@ instance keeps its Node object, so clear the stale `providerID` as described in
 
 - Keep `terraform.tfvars` and `terraform.tfstate` private.
 - Keep OpenStack application credentials out of source control and terminal
-  logs. Generated VM passwords are stored in Terraform state.
-- The OpenStack application credential is embedded in each node's cloud-init
-  user data so the control plane can create the `cloud-config` Secret. Treat
-  instance user data and OpenStack metadata as sensitive.
+  logs. Generated VM passwords and the cluster CA private key are stored in
+  Terraform state.
+- The OpenStack application credential and CA private key are embedded only in
+  the control-plane node's cloud-init user data; worker user data receives
+  neither. Apply `manifests/security/network-policies.yaml` so pods cannot query
+  `169.254.169.254` (see [security.md](security.md)).
 - Use a remote encrypted state backend for shared or production deployments.
