@@ -9,8 +9,9 @@
 #
 # One Certificate covers Grafana and Hubble because HTTP-01 through the Gateway
 # can only reference a single parent Gateway. Renewal fails for both names if
-# either A record is missing. WordPress has its own Certificate and listener so a
-# missing wordpress record cannot stall that renewal.
+# either A record is missing. WordPress and Rancher each have their own
+# Certificate and listener pair so a missing record for either cannot stall that
+# renewal.
 #
 # Change the ACME email before applying. If a letsencrypt-prod ClusterIssuer
 # already exists, keep one copy and use the same email.

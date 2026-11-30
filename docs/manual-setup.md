@@ -150,7 +150,7 @@ EOF
 sysctl --system
 
 apt-get update
-apt-get install -y apt-transport-https ca-certificates curl gpg containerd
+apt-get install -y apt-transport-https ca-certificates curl gpg openssl containerd
 
 containerd config default >/etc/containerd/config.toml
 sed -i 's/SystemdCgroup = false/SystemdCgroup = true/' /etc/containerd/config.toml
@@ -211,25 +211,41 @@ etcd:
     extraArgs:
       - name: listen-metrics-urls
         value: http://0.0.0.0:2381
+---
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+cgroupDriver: systemd
+seccompDefault: true
+crashLoopBackOff:
+  maxContainerRestartPeriod: 60s
 EOF
 chmod 0600 /etc/kubernetes/kubeadm-init.yaml
 
-kubeadm init --config /etc/kubernetes/kubeadm-init.yaml
+kubeadm init --config /etc/kubernetes/kubeadm-init.yaml --skip-phases=addon/kube-proxy
 ```
 
-Then create the bootstrap token and the user kubeconfig:
+To also configure API server audit logging and etcd snapshots as cloud-init
+does, see [control-plane.md](control-plane.md).
+
+Then create the one-hour bootstrap token, compute the CA hash for workers, and
+copy the user kubeconfig:
 
 ```bash
 TOKEN="$(openssl rand -hex 3).$(openssl rand -hex 8)"
-kubeadm token create "${TOKEN}" --ttl 0 \
+kubeadm token create "${TOKEN}" --ttl 1h \
   --kubeconfig=/etc/kubernetes/admin.conf
 
-install -d -m 0700 /home/ubuntu/.kube
-install -m 0600 -o ubuntu -g ubuntu \
-  /etc/kubernetes/admin.conf /home/ubuntu/.kube/config
+CA_HASH="$(openssl x509 -in /etc/kubernetes/pki/ca.crt -pubkey -noout |
+  openssl pkey -pubin -outform der |
+  openssl dgst -sha256 -hex | awk '{print "sha256:" $NF}')"
+echo "${CA_HASH}"
+
+install -d -m 0700 -o fauzan -g fauzan /home/fauzan/.kube
+install -m 0600 -o fauzan -g fauzan \
+  /etc/kubernetes/admin.conf /home/fauzan/.kube/config
 ```
 
-Replace `ubuntu` with the login user created by your image.
+Replace `fauzan` with the login user created by your image.
 
 ## 8. Control plane: cloud configuration
 
@@ -279,19 +295,30 @@ curl -fsSL -o "/tmp/${CLI_TARBALL}.sha256sum" \
 (cd /tmp && sha256sum --check "${CLI_TARBALL}.sha256sum")
 tar -xzf "/tmp/${CLI_TARBALL}" -C /usr/local/bin cilium
 
+kubectl apply --server-side \
+  -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.3/standard-install.yaml
+
 cilium install \
   --version v1.20.5 \
   --set "ipam.operator.clusterPoolIPv4PodCIDRList={10.244.0.0/16}" \
-  --set "kubeProxyReplacement=false"
+  --set prometheus.enabled=true \
+  --set operator.prometheus.enabled=true \
+  --set kubeProxyReplacement=true \
+  --set k8sServiceHost=192.168.10.10 \
+  --set k8sServicePort=6443 \
+  --set gatewayAPI.enabled=true \
+  --set hubble.enabled=true \
+  --set hubble.relay.enabled=true \
+  --set hubble.ui.enabled=true \
+  --set hubble.metrics.enableOpenMetrics=true \
+  --set "hubble.metrics.enabled={dns,drop,tcp,flow,port-distribution,icmp}"
 
 kubectl -n kube-system rollout status daemonset/cilium --timeout=10m
 ```
 
-To run without kube-proxy, add `--skip-phases=addon/kube-proxy` to `kubeadm
-init` above and replace the last value with `--set "kubeProxyReplacement=true"
---set "k8sServiceHost=192.168.10.10" --set "k8sServicePort=6443"`. Add `--set
-hubble.enabled=true --set hubble.relay.enabled=true --set hubble.ui.enabled=true`
-for Hubble.
+To keep kube-proxy instead, omit `--skip-phases=addon/kube-proxy` on `kubeadm
+init`, skip the Gateway API CRDs, and pass `--set kubeProxyReplacement=false`
+in place of the `k8sServiceHost`, `gatewayAPI`, and `hubble` flags.
 
 Do not run `cilium status --wait` yet: with `cloud-provider=external` the node
 addresses are published by the CCM, so the API server cannot proxy to kubelets
@@ -346,7 +373,7 @@ starts.
 
 ## 11. Workers: join
 
-Run on each worker with its own name:
+Run on each worker with its own name and the token and CA hash from step 7:
 
 ```bash
 cat >/etc/kubernetes/kubeadm-join.yaml <<'EOF'
@@ -356,7 +383,8 @@ discovery:
   bootstrapToken:
     apiServerEndpoint: 192.168.10.10:6443
     token: <token-from-step-7>
-    unsafeSkipCAVerification: true
+    caCertHashes:
+      - <ca-hash-from-step-7>
 nodeRegistration:
   name: kube-worker-1
   kubeletExtraArgs:
@@ -367,15 +395,8 @@ chmod 0600 /etc/kubernetes/kubeadm-join.yaml
 kubeadm join --config /etc/kubernetes/kubeadm-join.yaml
 ```
 
-The automation uses `unsafeSkipCAVerification` because the control-plane
-certificate is not known in advance. For a stricter setup, replace it with
-`caCertHashes` from:
-
-```bash
-openssl x509 -pubkey -in /etc/kubernetes/pki/ca.crt |
-  openssl rsa -pubin -outform der 2>/dev/null |
-  sha256sum | awk '{print $1}'
-```
+The OpenTofu automation pre-generates the cluster CA in `infra/providers.tf` so
+every worker computes and verifies this `caCertHashes` digest on first boot.
 
 ## 12. CoreDNS
 

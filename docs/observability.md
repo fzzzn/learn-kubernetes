@@ -175,10 +175,11 @@ Cilium Gateway, so they share a single Octavia load balancer and floating IP:
 | `wordpress.local.my.id` | `wordpress` in the `wordpress` namespace |
 | `rancher.local.my.id` | `rancher` in the `cattle-system` namespace |
 
-This needs the Gateway API CRDs, `gatewayAPI.enabled=true`, and cert-manager with
-`config.gatewayAPI.enabled=true`, as described in [tls.md](tls.md). It also needs
-Cilium's kube-proxy replacement. None of that is part of the bootstrap, so repeat
-the Cilium and cert-manager steps after a rebuild.
+This needs Cilium's kube-proxy replacement (`kube_proxy_replacement = true`,
+which already enables the Gateway API CRDs, `gatewayAPI.enabled=true`, and
+Hubble during bootstrap) plus cert-manager with `config.gatewayAPI.enabled=true`,
+as described in [tls.md](tls.md). Reinstall cert-manager after a rebuild (or run
+`scripts/install-addons.sh`).
 
 Hubble itself is enabled by `kube_proxy_replacement = true`. Both Services must
 exist before its routes work:
@@ -194,11 +195,12 @@ overwrites the existing issuer.
 
 One `Certificate` carries Grafana and Hubble, because `gatewayHTTPRoute.parentRefs`
 accepts a single Gateway. Renewal fails for both names if either `A` record is
-missing. WordPress has its own `wordpress-tls` Certificate and its own
-`wordpress-http`/`wordpress-https` listener pair, so a missing wordpress record
-only leaves WordPress on HTTP.
+missing. WordPress and Rancher each have their own Certificate (`wordpress-tls`,
+`rancher-tls`) and listener pair (`wordpress-http`/`wordpress-https`,
+`rancher-http`/`rancher-https`), so a missing record for either only affects
+that site.
 
-That listener pair also accepts routes from `monitoring`, because the HTTP-01
+Those listener pairs also accept routes from `monitoring`, because the HTTP-01
 solver route lives there and must match `/.well-known/acme-challenge/` before the
 HTTP listener's redirect to HTTPS. Without it the challenge answers `301` and
 never validates.
@@ -209,7 +211,7 @@ Edit the ACME email in the ClusterIssuer, then apply:
 kubectl apply -f manifests/observability/gateway.yaml
 ```
 
-Read the floating IP and point the `A` records for all three names at it:
+Read the floating IP and point the `A` records for all four names at it:
 
 ```bash
 kubectl -n monitoring get service cilium-gateway-public
@@ -222,9 +224,9 @@ kubectl -n monitoring get certificate,challenge
 kubectl -n monitoring get gateway public
 ```
 
-Expected: both `Certificate` objects and the `Challenge` become ready, the Gateway
-reports `PROGRAMMED=True` for every listener, all hostnames serve a valid
-certificate, and `http://` redirects with `301`.
+Expected: all three `Certificate` objects and their `Challenge`s become ready,
+the Gateway reports `PROGRAMMED=True` for every listener, all hostnames serve a
+valid certificate, and `http://` redirects with `301`.
 
 ```bash
 kubectl -n monitoring get httproute -A
@@ -243,7 +245,7 @@ nothing rather than a broken relay.
 HTTP-01 needs every name to resolve to the load balancer from the public
 internet and port 80 to be reachable. If the names are internal only, use a
 DNS-01 solver or a self-signed issuer instead. The floating IP changes on a
-rebuild, so update all three records afterwards.
+rebuild, so update all four records afterwards.
 
 > Hubble UI has no authentication of its own, so the manifest puts an nginx
 > proxy (`hubble-auth`) in front of it with HTTP basic auth. Log in as `admin`

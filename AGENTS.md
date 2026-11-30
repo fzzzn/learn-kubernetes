@@ -8,11 +8,13 @@ commands against a live cluster.
 
 - `infra/` - OpenTofu that provisions one control plane and three workers on
   OpenStack. `compute.tf` renders `infra/cloud-init/kubernetes.yaml` through
-  `templatefile`; that cloud-init script is the entire bootstrap (kubeadm,
-  Cilium, CCM, Cinder CSI). Changing Kubernetes behaviour usually means editing
-  this file, not a separate manifest.
-- `manifests/observability/` - Helm values only. Nothing here is applied by
-  cloud-init.
+  `templatefile`; that cloud-init script is the entire bootstrap (CA, audit
+  policy, kubeadm, Gateway API CRDs, Cilium, CCM, Cinder CSI). Changing
+  Kubernetes behaviour usually means editing this file, not a separate manifest.
+- `manifests/` - Post-bootstrap manifests and Helm values (`observability/`,
+  `security/`, `wordpress/`, `rancher/`, `metrics-server/`). Nothing here is
+  applied by cloud-init; `scripts/install-addons.sh` installs them with pinned
+  chart versions, and `scripts/pre-destroy.sh` tears them down in order.
 - `docs/` - English prose. `docs/README.md` is the index; `readme.md` is the
   short landing page. Keep both link tables in sync when adding a doc.
 
@@ -89,13 +91,16 @@ published by the CCM.
   a public 6443 is a node-registration hole.
 - **`admin_cidr` defaults to `0.0.0.0/0`.** SSH and 6443 are otherwise open to
   the internet. Set it per environment; it is the only knob that closes them.
-- **The audit policy is read once, at apiserver start.** Editing
-  `/etc/kubernetes/audit/policy.yaml` alone changes nothing. `configure-audit.sh`
-  stamps `AUDIT_POLICY_HASH` into the container env to force the restart; re-run
-  the script, and expect ~40s of API downtime. kubeadm keeps every flag in
-  `command` with `args` empty, so appending to `args` crash-loops the API server
-  (it ran the binary twice). Mount the policy as a single file, not a directory
-  over `/etc/kubernetes/audit` -- `/etc/kubernetes` is already a mount.
+- **The audit policy is read once, at apiserver start.** On fresh boot
+  `configure-audit.sh` writes `/etc/kubernetes/audit/policy.yaml` before
+  `kubeadm init`, and `ClusterConfiguration` mounts it via `extraArgs` /
+  `extraVolumes` so `kubeadm upgrade apply` preserves it. Editing `policy.yaml`
+  later changes nothing until `configure-audit.sh` stamps `AUDIT_POLICY_HASH`
+  into the container env to force a restart (~40s of API downtime). kubeadm
+  keeps every flag in `command` with `args` empty, so appending to `args`
+  crash-loops the API server (it ran the binary twice). Mount the policy as a
+  single file, not a directory over `/etc/kubernetes/audit` -- `/etc/kubernetes`
+  is already a mount.
 - **Audit policy default must stay `None`.** Logging every verb, or leaving a
   trailing `- level: Metadata`, produced ~1.5 GB/day here, almost all of it
   lease updates and agent reads. Those drowned the events the log exists for.
@@ -117,12 +122,25 @@ published by the CCM.
   node, and confirm with `kubectl get --raw
   /api/v1/nodes/<node>/proxy/configz`. If pods still sit for minutes after an
   apiserver restart, this setting is why.
+- **Cilium `egressDeny` still enables default-deny egress unless told not to.**
+  Attaching any `egress` or `egressDeny` rule to a pod switches it into
+  `policy-verdict:none EGRESS DENIED` for all other destinations (cutting off
+  `kube-apiserver`, CoreDNS, and admission webhooks) unless the policy sets
+  `enableDefaultDeny: {egress: false, ingress: false}`. Keep that on blocklist
+  policies in `manifests/security/network-policies.yaml`.
+- **Alloy River configs use `//` comments and need a node selector.** `#` is an
+  illegal character in `.alloy` files and crash-loops the DaemonSet. Without a
+  `spec.nodeName` selector on `discovery.kubernetes "pods"`, every Alloy pod
+  tails every pod across the cluster and duplicates logs per node.
 
 ## Teardown and rebuild order
 
-Gateway API, cert-manager, and the observability stack are not part of the
-bootstrap; every `destroy` + `apply` requires reinstalling them. Full sequence is
-in `docs/rebuild.md`. Two ordering rules that break if ignored:
+`cert-manager` and the observability stack are not part of the bootstrap
+(Gateway API CRDs and Cilium `gatewayAPI.enabled=true` are, when
+`kube_proxy_replacement = true`); every `destroy` + `apply` requires
+reinstalling them (`scripts/install-addons.sh`). Full sequence is in
+`docs/rebuild.md` (`scripts/pre-destroy.sh`). Two ordering rules that break if
+ignored:
 
 1. Delete the Gateway (`kubectl -n monitoring delete gateway public`) before
    deleting LoadBalancer Services, otherwise Cilium recreates the Service.

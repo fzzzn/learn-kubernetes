@@ -105,17 +105,17 @@ cloud-init runs on every node at first boot
 
 ```text
 1. kubectl           -> https://<cp-floating-ip>:6443 -> kube-apiserver
-2. Pod -> Pod        -> Cilium eBPF/VXLAN, 10.244.0.0/16, no kube-proxy
-3. ClusterIP Service -> kube-proxy iptables -> Pod
+2. Pod -> Pod        -> Cilium eBPF/VXLAN, 10.244.0.0/16
+3. ClusterIP Service -> Cilium eBPF datapath -> Pod
 4. LoadBalancer      -> Octavia VIP (+ floating IP) -> node:NodePort
-                        -> kube-proxy -> Pod
+                        -> Cilium eBPF / Envoy -> Pod
 5. PVC               -> Cinder CSI -> Cinder API -> volume -> attach -> mount
 6. Node bootstrap    -> CCM -> OpenStack API -> providerID + node addresses
                         + remove the uninitialized taint
 ```
 
-With `kube_proxy_replacement = true`, Service and NodePort traffic in steps 3
-and 4 is handled by Cilium's eBPF datapath and kube-proxy is not installed.
+Setting `kube_proxy_replacement = false` switches Service and NodePort routing
+in steps 3 and 4 back to kube-proxy iptables and disables Gateway API and Hubble.
 
 ## Components and versions
 
@@ -123,6 +123,7 @@ and 4 is handled by Cilium's eBPF datapath and kube-proxy is not installed.
 |---|---|---|
 | Ubuntu | 26.04 LTS | `image_name` |
 | Kubernetes (kubelet, kubeadm, kubectl) | 1.36.6 | `pkgs.k8s.io` |
+| Gateway API CRDs | 1.6.3 | `gateway_api_version` |
 | Cilium | 1.20.5 | Cilium CLI |
 | Cilium CLI | 0.20.3 | GitHub release |
 | Helm | 3.19.0 | get.helm.sh |
@@ -131,17 +132,17 @@ and 4 is handled by Cilium's eBPF datapath and kube-proxy is not installed.
 | kubeadm API | `v1beta4` | kubeadm |
 | containerd | distribution package | Ubuntu |
 
-The bootstrap versions above are pinned in `infra/variables.tf`. The add-ons
-installed by hand are not pinned there:
+The bootstrap versions above are pinned in `infra/variables.tf`. The post-boot
+add-ons are pinned in `scripts/install-addons.sh` and their respective guides:
 
 | Add-on | Version in this cluster |
 |---|---|
-| Gateway API CRDs | 1.6.3 |
 | cert-manager | chart 1.21.3 |
 | kube-prometheus-stack | chart 93.5.0 (app v0.95.2) |
 | Loki | chart 7.7.0 (app 3.6.20) |
 | Alloy | chart 1.16.0 (app v1.22.0) |
 | metrics-server | chart 3.14.0 (app 0.9.0) |
+| WordPress / MariaDB | 7.1.5-apache / 11.8.9 |
 | Rancher | 2.15.3 |
 
 Their install steps are in [tls.md](tls.md), [observability.md](observability.md),
@@ -181,7 +182,7 @@ Their install steps are in [tls.md](tls.md), [observability.md](observability.md
 | etcd | Key-value store holding all cluster state. |
 | kube-scheduler | Assigns pods to nodes. |
 | kube-controller-manager | Runs built-in control loops. |
-| kube-proxy | Programs iptables/IPVS for Service traffic (default; absent when Cilium replaces it). |
+| kube-proxy | Programs iptables/IPVS for Service traffic when `kube_proxy_replacement = false` (absent by default here). |
 | CNI | Container network interface; Cilium is the implementation here. |
 | CSI | Container storage interface; Cinder CSI is the implementation here. |
 | CCM | Cloud controller manager; bridges Kubernetes and OpenStack. |
