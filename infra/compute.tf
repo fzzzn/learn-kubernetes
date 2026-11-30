@@ -54,30 +54,37 @@ resource "openstack_compute_instance_v2" "vm" {
   )
 
   user_data = templatefile("${path.module}/cloud-init/kubernetes.yaml", {
-    vm_password                             = random_password.vm.result
-    kubernetes_major_minor                  = local.kubernetes_major_minor
-    kubernetes_version                      = var.kubernetes_version
-    pod_network_cidr                        = var.pod_network_cidr
-    node_count                              = var.worker_count + 1
-    is_control_plane                        = each.key == "kube-control-plane"
-    node_name                               = each.value.name
-    cluster_name                            = var.cluster_name
-    control_plane_ip                        = local.control_plane_ip
-    floating_ip                             = try(openstack_networking_floatingip_v2.vm[each.key].address, "")
-    bootstrap_token                         = "${random_string.bootstrap_token_id.result}.${random_string.bootstrap_token_secret.result}"
+    vm_password            = random_password.vm.result
+    ssh_username           = var.ssh_username
+    timezone               = var.timezone
+    kubernetes_major_minor = local.kubernetes_major_minor
+    kubernetes_version     = var.kubernetes_version
+    pod_network_cidr       = var.pod_network_cidr
+    node_count             = var.worker_count + 1
+    is_control_plane       = each.key == "kube-control-plane"
+    node_name              = each.value.name
+    cluster_name           = var.cluster_name
+    control_plane_ip       = local.control_plane_ip
+    floating_ip            = try(openstack_networking_floatingip_v2.vm[each.key].address, "")
+    bootstrap_token        = "${random_string.bootstrap_token_id.result}.${random_string.bootstrap_token_secret.result}"
+    ca_cert_b64            = base64encode(tls_self_signed_cert.kubernetes_ca.cert_pem)
+    # Never place the CA private key or OpenStack application credential into
+    # worker user_data: OpenStack exposes instance user_data at 169.254.169.254.
+    ca_key_b64                              = each.key == "kube-control-plane" ? base64encode(tls_private_key.kubernetes_ca.private_key_pem) : ""
     cilium_version                          = var.cilium_version
     cilium_cli_version                      = var.cilium_cli_version
     kube_proxy_replacement                  = var.kube_proxy_replacement
+    gateway_api_version                     = var.gateway_api_version
     helm_version                            = var.helm_version
     openstack_cloud_provider_chart_version  = var.openstack_cloud_provider_chart_version
-    openstack_auth_url                      = var.openstack_auth_url
-    openstack_region                        = var.openstack_region
-    openstack_application_credential_id     = var.openstack_application_credential_id
-    openstack_application_credential_secret = var.openstack_application_credential_secret
-    openstack_subnet_id                     = openstack_networking_subnet_v2.private.id
-    openstack_external_network_id           = data.openstack_networking_network_v2.external.id
-    openstack_lb_provider_line              = local.openstack_lb_provider_line
-    openstack_lb_method_line                = local.openstack_lb_method_line
+    openstack_auth_url                      = each.key == "kube-control-plane" ? var.openstack_auth_url : ""
+    openstack_region                        = each.key == "kube-control-plane" ? var.openstack_region : ""
+    openstack_application_credential_id     = each.key == "kube-control-plane" ? var.openstack_application_credential_id : ""
+    openstack_application_credential_secret = each.key == "kube-control-plane" ? var.openstack_application_credential_secret : ""
+    openstack_subnet_id                     = each.key == "kube-control-plane" ? openstack_networking_subnet_v2.private.id : ""
+    openstack_external_network_id           = each.key == "kube-control-plane" ? data.openstack_networking_network_v2.external.id : ""
+    openstack_lb_provider_line              = each.key == "kube-control-plane" ? local.openstack_lb_provider_line : ""
+    openstack_lb_method_line                = each.key == "kube-control-plane" ? local.openstack_lb_method_line : ""
     openstack_lb_manage_security_groups     = var.openstack_lb_manage_security_groups
   })
 

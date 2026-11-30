@@ -43,6 +43,11 @@ variable "subnet_cidr" {
   description = "CIDR for the private subnet"
   type        = string
   default     = "192.168.10.0/24"
+
+  validation {
+    condition     = can(cidrhost(var.subnet_cidr, 0))
+    error_message = "subnet_cidr must be a valid IPv4 CIDR block."
+  }
 }
 
 variable "dns_nameservers" {
@@ -103,6 +108,11 @@ variable "worker_count" {
   description = "Number of Kubernetes worker nodes"
   type        = number
   default     = 3
+
+  validation {
+    condition     = var.worker_count >= 1 && floor(var.worker_count) == var.worker_count
+    error_message = "worker_count must be a whole number of at least 1."
+  }
 }
 
 variable "worker_floating_ips" {
@@ -111,16 +121,38 @@ variable "worker_floating_ips" {
   default     = true
 }
 
+variable "ssh_username" {
+  description = "Default Linux user created by cloud-init on every node"
+  type        = string
+  default     = "fauzan"
+}
+
+variable "timezone" {
+  description = "System timezone configured by cloud-init on every node"
+  type        = string
+  default     = "Asia/Jakarta"
+}
+
 variable "kubernetes_version" {
   description = "Kubernetes version for kubeadm, kubelet, and kubectl"
   type        = string
   default     = "1.36.6"
+
+  validation {
+    condition     = can(regex("^\\d+\\.\\d+\\.\\d+$", var.kubernetes_version))
+    error_message = "kubernetes_version must look like X.Y.Z without a leading v (for example 1.36.6)."
+  }
 }
 
 variable "pod_network_cidr" {
   description = "Pod network CIDR used by the cluster CNI"
   type        = string
   default     = "10.244.0.0/16"
+
+  validation {
+    condition     = can(cidrhost(var.pod_network_cidr, 0))
+    error_message = "pod_network_cidr must be a valid IPv4 CIDR block."
+  }
 }
 
 variable "cilium_version" {
@@ -136,9 +168,15 @@ variable "cilium_cli_version" {
 }
 
 variable "kube_proxy_replacement" {
-  description = "Run Cilium in kube-proxy-free mode; also enables Hubble"
+  description = "Run Cilium in kube-proxy-free mode; also enables Hubble and Gateway API"
   type        = bool
-  default     = false
+  default     = true
+}
+
+variable "gateway_api_version" {
+  description = "Gateway API standard CRD release installed before Cilium when kube_proxy_replacement is true"
+  type        = string
+  default     = "v1.6.3"
 }
 
 variable "helm_version" {
@@ -175,4 +213,9 @@ variable "admin_cidr" {
   description = "CIDR allowed to reach SSH and the Kubernetes API from outside"
   type        = string
   default     = "0.0.0.0/0"
+
+  validation {
+    condition     = can(cidrhost(var.admin_cidr, 0))
+    error_message = "admin_cidr must be a valid IPv4 CIDR block (for example 203.0.113.10/32)."
+  }
 }

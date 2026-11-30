@@ -34,7 +34,7 @@ output "vm_floating_ips" {
 }
 
 output "vm_password" {
-  description = "Generated password for the fauzan VM user"
+  description = "Generated password for the cloud-init SSH user"
   value       = random_password.vm.result
   sensitive   = true
 }

@@ -1,0 +1,25 @@
+# Copy to infra/terraform.tfvars (gitignored) and replace placeholder values.
+
+openstack_auth_url                      = "https://openstack.example.com:5000/v3"
+openstack_region                        = "RegionOne"
+openstack_application_credential_id     = "replace-with-app-credential-id"
+openstack_application_credential_secret = "replace-with-app-credential-secret"
+
+# Restrict SSH (22) and Kubernetes API (6443) to your workstation's public IP.
+admin_cidr = "203.0.113.10/32"
+
+# Cloud-specific resource names.
+external_network_name     = "public"
+image_name                = "Ubuntu-26.04-eranyaImage-v1.0.img.qcow2"
+volume_type               = "Standard_vDisk-T0"
+control_plane_flavor_name = "gv.l-3"
+worker_flavor_name        = "gv.l-3"
+key_pair                  = "FZN-PGP"
+ssh_username              = "fauzan"
+timezone                  = "Asia/Jakarta"
+
+# Save floating IP quota on workers; reach them via `ssh -J` through control plane.
+worker_floating_ips = false
+
+# Required for Hubble and Cilium Gateway API.
+kube_proxy_replacement = true

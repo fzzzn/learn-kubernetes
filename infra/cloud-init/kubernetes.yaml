@@ -1,9 +1,9 @@
 #cloud-config
-timezone: Asia/Jakarta
+timezone: ${timezone}
 system_info:
   default_user:
-    name: fauzan
-    gecos: Fauzan
+    name: ${ssh_username}
+    gecos: ${ssh_username}
     groups: [adm, sudo]
     sudo: ['ALL=(ALL) NOPASSWD:ALL']
     shell: /bin/bash
@@ -23,18 +23,21 @@ write_files:
       # Control plane only: workers have neither etcd nor an apiserver manifest.
       if [ "${is_control_plane}" != "true" ]; then exit 0; fi
 
-      # etcdctl from the distro tracks the API well enough for snapshot and
-      # restore; the kubeadm image is not needed.
+      # etcdctl from the distro saves snapshots; restoring uses etcdutl from the
+      # cluster's own etcd image (distro etcd-client 3.5 omits snapshot restore).
       if ! command -v etcdctl >/dev/null 2>&1; then
         apt-get install -y etcd-client >/dev/null
       fi
 
       install -d -m 0700 /var/backups/etcd
+      install -d -m 0755 /var/lib/node_exporter /var/lib/node_exporter/textfile_collector
 
       cat >/usr/local/bin/etcd-snapshot.sh <<'SNAP'
       #!/usr/bin/env bash
       set -euo pipefail
       export ETCDCTL_API=3
+      install -d -m 0755 /var/lib/node_exporter /var/lib/node_exporter/textfile_collector
+      umask 0077
       DEST=/var/backups/etcd/etcd-$(date +%Y%m%dT%H%M%S).db
       etcdctl --endpoints=https://127.0.0.1:2379 \
         --cacert=/etc/kubernetes/pki/etcd/ca.crt \
@@ -42,6 +45,27 @@ write_files:
         --key=/etc/kubernetes/pki/etcd/server.key \
         snapshot save "$${DEST}"
       gzip -f "$${DEST}"
+
+      # Export freshness and size metrics for Prometheus node-exporter.
+      SIZE=$(stat -c '%s' "$${DEST}.gz")
+      NOW=$(date +%s)
+      cat >/var/lib/node_exporter/textfile_collector/etcd_snapshot.prom.tmp <<PROM
+      # HELP etcd_snapshot_last_success_timestamp_seconds Unix timestamp of the last successful etcd snapshot.
+      # TYPE etcd_snapshot_last_success_timestamp_seconds gauge
+      etcd_snapshot_last_success_timestamp_seconds $${NOW}
+      # HELP etcd_snapshot_last_size_bytes Compressed size in bytes of the last etcd snapshot.
+      # TYPE etcd_snapshot_last_size_bytes gauge
+      etcd_snapshot_last_size_bytes $${SIZE}
+      PROM
+      chmod 0644 /var/lib/node_exporter/textfile_collector/etcd_snapshot.prom.tmp
+      mv /var/lib/node_exporter/textfile_collector/etcd_snapshot.prom.tmp \
+        /var/lib/node_exporter/textfile_collector/etcd_snapshot.prom
+
+      # Optional hook for shipping snapshots off-node (for example S3 or Swift).
+      if [ -x /etc/etcd-backup-upload.sh ]; then
+        /etc/etcd-backup-upload.sh "$${DEST}.gz"
+      fi
+
       # Keep the last 7 days. A snapshot is only useful if restore was tested.
       find /var/backups/etcd -name 'etcd-*.db.gz' -mtime +7 -delete
       SNAP
@@ -79,8 +103,10 @@ write_files:
       if [ "${is_control_plane}" != "true" ]; then exit 0; fi
 
       install -d -m 0700 /etc/kubernetes/audit
+      install -d -m 0750 /var/log/kubernetes
 
-      cat >/etc/kubernetes/audit/policy.yaml <<'POLICY'
+      if [ ! -f /etc/kubernetes/audit/policy.yaml ]; then
+        cat >/etc/kubernetes/audit/policy.yaml <<'POLICY'
       apiVersion: audit.k8s.io/v1
       kind: Policy
       rules:
@@ -123,6 +149,14 @@ write_files:
         # are not logged. Mutations and every secret/RBAC access are covered
         # above; that is the useful part of an audit trail.
       POLICY
+        chmod 0600 /etc/kubernetes/audit/policy.yaml
+      fi
+
+      # On first boot this script runs before kubeadm init so policy.yaml is in
+      # place when ClusterConfiguration mounts it, avoiding a post-boot restart.
+      if [ ! -f /etc/kubernetes/manifests/kube-apiserver.yaml ]; then
+        exit 0
+      fi
 
       python3 - <<'PATCH'
       import yaml
@@ -203,7 +237,7 @@ write_files:
 
       export DEBIAN_FRONTEND=noninteractive
       apt-get update
-      apt-get install -y apt-transport-https ca-certificates curl gpg containerd
+      apt-get install -y apt-transport-https ca-certificates curl gpg openssl containerd
 
       mkdir -p /etc/containerd /etc/apt/keyrings
       containerd config default >/etc/containerd/config.toml
@@ -224,6 +258,12 @@ write_files:
 
       if [ "${is_control_plane}" = "true" ]; then
         if [ ! -f /etc/kubernetes/admin.conf ]; then
+          install -d -m 0755 /etc/kubernetes/pki
+          printf '%s' '${ca_cert_b64}' | base64 -d >/etc/kubernetes/pki/ca.crt
+          chmod 0644 /etc/kubernetes/pki/ca.crt
+          printf '%s' '${ca_key_b64}' | base64 -d >/etc/kubernetes/pki/ca.key
+          chmod 0600 /etc/kubernetes/pki/ca.key
+
           cat >/etc/kubernetes/kubeadm-init.yaml <<'KUBEADM'
       apiVersion: kubeadm.k8s.io/v1beta4
       kind: InitConfiguration
@@ -245,7 +285,30 @@ write_files:
       apiServer:
         certSANs:
           - ${control_plane_ip}
-          - ${floating_ip}      # kubeadm binds these metrics endpoints to 127.0.0.1; Prometheus scrapes
+          - ${floating_ip}
+        extraArgs:
+          - name: audit-policy-file
+            value: /etc/kubernetes/audit/policy.yaml
+          - name: audit-log-path
+            value: /var/log/kubernetes/audit.log
+          - name: audit-log-maxsize
+            value: "50"
+          - name: audit-log-maxbackup
+            value: "5"
+          - name: audit-log-format
+            value: json
+        extraVolumes:
+          - name: audit-policy
+            hostPath: /etc/kubernetes/audit/policy.yaml
+            mountPath: /etc/kubernetes/audit/policy.yaml
+            readOnly: true
+            pathType: File
+          - name: audit-log
+            hostPath: /var/log/kubernetes
+            mountPath: /var/log/kubernetes
+            readOnly: false
+            pathType: DirectoryOrCreate
+      # kubeadm binds these metrics endpoints to 127.0.0.1; Prometheus scrapes
       # them over the node IP, so rebind them to all interfaces.
       controllerManager:
         extraArgs:
@@ -263,6 +326,8 @@ write_files:
       ---
       apiVersion: kubelet.config.k8s.io/v1beta1
       kind: KubeletConfiguration
+      cgroupDriver: systemd
+      seccompDefault: true
       # kubelet's default backoff doubles to a 5 minute ceiling. A 40 second
       # apiserver restart leaves the CCM, cert-manager, and Fleet containers
       # crash-looping for ~5 minutes before they even try again. 60s keeps
@@ -277,8 +342,8 @@ write_files:
           kubeadm token create "${bootstrap_token}" --ttl 1h \
             --kubeconfig=/etc/kubernetes/admin.conf
 
-          install -d -m 0700 -o fauzan -g fauzan /home/fauzan/.kube
-          install -m 0600 -o fauzan -g fauzan /etc/kubernetes/admin.conf /home/fauzan/.kube/config
+          install -d -m 0700 -o "${ssh_username}" -g "${ssh_username}" "/home/${ssh_username}/.kube"
+          install -m 0600 -o "${ssh_username}" -g "${ssh_username}" /etc/kubernetes/admin.conf "/home/${ssh_username}/.kube/config"
         fi
 
         export KUBECONFIG=/etc/kubernetes/admin.conf
@@ -317,18 +382,28 @@ write_files:
         tar -xzf "/tmp/$CLI_TARBALL" -C /usr/local/bin cilium
         rm -f "/tmp/$CLI_TARBALL" "/tmp/$CLI_TARBALL.sha256sum"
 
+        %{ if kube_proxy_replacement }
+        kubectl apply --server-side \
+          -f "https://github.com/kubernetes-sigs/gateway-api/releases/download/${gateway_api_version}/standard-install.yaml"
+        %{ endif }
+
         # Node addresses are only published once the CCM runs, so the API
         # server cannot proxy to kubelets yet. Wait for the DaemonSet rollout
         # here and check the full Cilium status after the CCM is installed.
         cilium install \
           --version "${cilium_version}" \
           --set "ipam.operator.clusterPoolIPv4PodCIDRList={${pod_network_cidr}}" \
+          --set prometheus.enabled=true \
+          --set operator.prometheus.enabled=true \
           --set "kubeProxyReplacement=${kube_proxy_replacement}"%{ if kube_proxy_replacement } \
           --set "k8sServiceHost=${control_plane_ip}" \
           --set "k8sServicePort=6443" \
+          --set gatewayAPI.enabled=true \
           --set hubble.enabled=true \
           --set hubble.relay.enabled=true \
-          --set hubble.ui.enabled=true%{ endif }
+          --set hubble.ui.enabled=true \
+          --set hubble.metrics.enableOpenMetrics=true \
+          --set "hubble.metrics.enabled={dns,drop,tcp,flow,port-distribution,icmp}"%{ endif }
         kubectl -n kube-system rollout status daemonset/cilium --timeout=10m
 
         HELM_TARBALL="helm-${helm_version}-linux-$CLI_ARCH.tar.gz"
@@ -393,8 +468,6 @@ write_files:
                   "operator": "In", "values": ["kube-dns"]}]},
                 "topologyKey": "kubernetes.io/hostname"}]}}}}}}'
 
-        kubectl -n kube-system rollout status deployment/coredns --timeout=5m
-
         # A required host anti-affinity keeps one pod per node, but it also
         # means an evicted pod cannot be rescheduled while its node is cordoned.
         # With no PDB, draining two nodes at once can take every replica.
@@ -402,9 +475,26 @@ write_files:
           --selector k8s-app=kube-dns --min-available=2 \
           --dry-run=client -o yaml | kubectl apply -f -
 
+        # Workers may still be finishing `apt-get upgrade` and `kubeadm join`.
+        # Wait up to 15 minutes for all nodes to become Ready before checking
+        # that every CoreDNS replica scheduled.
+        for _ in $(seq 1 90); do
+          ready=$(kubectl get nodes --no-headers 2>/dev/null | awk '$2 == "Ready" {c++} END {print c+0}')
+          [ "$${ready}" -ge "${node_count}" ] && break
+          sleep 10
+        done
+
+        kubectl -n kube-system rollout status deployment/coredns --timeout=5m
+
         cilium status --wait --wait-duration 10m
       else
         if [ ! -f /etc/kubernetes/kubelet.conf ]; then
+          printf '%s' '${ca_cert_b64}' | base64 -d >/etc/kubernetes/discovery-ca.crt
+          CA_HASH=$(openssl x509 -in /etc/kubernetes/discovery-ca.crt -pubkey -noout |
+            openssl pkey -pubin -outform der |
+            openssl dgst -sha256 -hex | awk '{print "sha256:" $NF}')
+          rm -f /etc/kubernetes/discovery-ca.crt
+
           cat >/etc/kubernetes/kubeadm-join.yaml <<'KUBEADM'
       apiVersion: kubeadm.k8s.io/v1beta4
       kind: JoinConfiguration
@@ -412,13 +502,15 @@ write_files:
         bootstrapToken:
           apiServerEndpoint: ${control_plane_ip}:6443
           token: ${bootstrap_token}
-          unsafeSkipCAVerification: true
+          caCertHashes:
+            - __CA_CERT_HASH__
       nodeRegistration:
         name: ${node_name}
         kubeletExtraArgs:
           - name: cloud-provider
             value: external
       KUBEADM
+          sed -i "s|__CA_CERT_HASH__|$${CA_HASH}|" /etc/kubernetes/kubeadm-join.yaml
           chmod 0600 /etc/kubernetes/kubeadm-join.yaml
 
           until kubeadm join --config /etc/kubernetes/kubeadm-join.yaml; do
@@ -428,6 +520,6 @@ write_files:
       fi
 
 runcmd:
+  - [bash, /usr/local/bin/configure-audit.sh]
   - [bash, /usr/local/bin/bootstrap-kubernetes.sh]
   - [bash, /usr/local/bin/configure-backup.sh]
-  - [bash, /usr/local/bin/configure-audit.sh]
