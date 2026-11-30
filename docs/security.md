@@ -46,11 +46,10 @@ to those ports on `host` and `remote-node` entities from every namespace except
 ## Workload isolation and Pod Security
 
 - **MariaDB network policy.** `wordpress-mariadb` in
-  `manifests/wordpress/wordpress.yaml` accepts TCP `3306` only from pods
+  `workloads/wordpress/wordpress.yaml` accepts TCP `3306` only from pods
   labelled `app: wordpress` in the `wordpress` namespace. Keeping workload
-  policies next to their workload manifests lets
-  `manifests/security/network-policies.yaml` apply cleanly on a fresh cluster
-  before any optional application is deployed.
+  policies inside `workloads/` lets `manifests/security/network-policies.yaml`
+  apply cleanly on a fresh cluster before any optional application is deployed.
 - **Pod Security Admission.** The `wordpress` namespace enforces the Kubernetes
   `baseline` profile and warns/audits against `restricted`.
 - **Default seccomp.** `KubeletConfiguration` sets `seccompDefault: true`, and

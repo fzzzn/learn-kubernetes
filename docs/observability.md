@@ -195,10 +195,12 @@ overwrites the existing issuer.
 
 One `Certificate` carries Grafana and Hubble, because `gatewayHTTPRoute.parentRefs`
 accepts a single Gateway. Renewal fails for both names if either `A` record is
-missing. WordPress and Rancher each have their own Certificate (`wordpress-tls`,
-`rancher-tls`) and listener pair (`wordpress-http`/`wordpress-https`,
+missing. WordPress and Rancher each have their own Certificate (`wordpress-tls`
+in `workloads/wordpress/gateway-route.yaml`, `rancher-tls` in `gateway.yaml`)
+and listener pair (`wordpress-http`/`wordpress-https`,
 `rancher-http`/`rancher-https`), so a missing record for either only affects
-that site.
+that site, and `wordpress-tls` is only requested when the WordPress workload is
+deployed.
 
 Those listener pairs also accept routes from `monitoring`, because the HTTP-01
 solver route lives there and must match `/.well-known/acme-challenge/` before the
@@ -224,9 +226,10 @@ kubectl -n monitoring get certificate,challenge
 kubectl -n monitoring get gateway public
 ```
 
-Expected: all three `Certificate` objects and their `Challenge`s become ready,
-the Gateway reports `PROGRAMMED=True` for every listener, all hostnames serve a
-valid certificate, and `http://` redirects with `301`.
+Expected: `public-tls` (and `rancher-tls` if DNS is pointed, plus
+`wordpress-tls` once `workloads/wordpress/` is applied) become ready,
+the Gateway reports `PROGRAMMED=True` for active listeners, all hostnames serve
+a valid certificate, and `http://` redirects with `301`.
 
 ```bash
 kubectl -n monitoring get httproute -A

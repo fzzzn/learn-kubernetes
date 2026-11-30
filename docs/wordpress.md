@@ -1,19 +1,22 @@
 # WordPress
 
-`manifests/wordpress/wordpress.yaml` runs WordPress and MariaDB in a `wordpress`
-namespace, each on its own Cinder volume, and publishes the site at
-`https://wordpress.local.my.id` through the shared `public` Gateway.
+`workloads/wordpress/` runs WordPress and MariaDB in a `wordpress` namespace,
+each on its own Cinder volume (`workloads/wordpress/wordpress.yaml`), and
+publishes the site at `https://wordpress.local.my.id` through the shared
+`public` Gateway (`workloads/wordpress/gateway-route.yaml`).
 
 ```bash
-kubectl apply -f manifests/observability/gateway.yaml   # listeners, certs
-kubectl apply -f manifests/wordpress/wordpress.yaml
+kubectl apply -f manifests/observability/gateway.yaml   # shared Gateway + issuer
+kubectl apply -f workloads/wordpress/
 kubectl -n wordpress get pods,pvc,httproute
 ```
 
-The Gateway file must be applied first: the routes reference the
-`wordpress-http` and `wordpress-https` listeners, and the HTTPS one needs the
-`wordpress-tls` Secret that cert-manager creates from the `wordpress-tls`
-Certificate.
+The Gateway file must be applied first when exposing over HTTPS: the routes in
+`workloads/wordpress/gateway-route.yaml` attach to the `wordpress-http` and
+`wordpress-https` listeners, and `wordpress-tls` uses the `letsencrypt-prod`
+ClusterIssuer in `monitoring`. To run WordPress locally with `port-forward`
+only (without Gateway API or `cert-manager`), apply just
+`workloads/wordpress/wordpress.yaml`.
 
 ## DNS
 
@@ -68,7 +71,7 @@ kubectl -n wordpress exec deploy/wordpress-mariadb -- sh -c \
 
 ## Upgrade
 
-1. Bump the pinned `image` tag in `manifests/wordpress/wordpress.yaml` (currently
+1. Bump the pinned `image` tag in `workloads/wordpress/wordpress.yaml` (currently
    `wordpress:7.1.5-apache`) and apply the Deployment.
 2. `kubectl -n wordpress rollout status deploy/wordpress`
 3. Run the database upgrade if the new version needs one. WordPress reports

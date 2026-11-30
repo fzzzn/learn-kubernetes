@@ -42,13 +42,14 @@ docs/                     Documentation
 infra/                    OpenTofu configuration
   cloud-init/             First-boot node bootstrap
   *.tf                    Network, compute, security, variables, outputs
-manifests/                Manifests for optional add-ons and workloads
-  observability/          Grafana, Prometheus, Loki, Alloy, ServiceMonitors
+manifests/                Manifests and Helm values for optional cluster add-ons
+  observability/          Grafana, Prometheus, Loki, Alloy, ServiceMonitors, Gateway
     dashboards/           Grafana dashboard ConfigMaps
   security/               Cluster-wide Cilium network policies
-  wordpress/              WordPress and MariaDB workload, HTTPRoutes, and network policy
   rancher/                Rancher server values and its HTTPRoutes
   metrics-server/         metrics API for kubectl top and HPA
+workloads/                Example application workloads
+  wordpress/              WordPress and MariaDB, TLS Certificate, HTTPRoutes, and network policy
 scripts/                  Helper scripts for add-on install and pre-destroy cleanup
 ```
 

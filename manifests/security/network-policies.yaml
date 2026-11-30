@@ -1,6 +1,6 @@
 # Cluster-wide Cilium guardrails. Workload-specific policies live next to their
 # workload manifests (for example `wordpress-mariadb` in
-# `manifests/wordpress/wordpress.yaml`), so this file applies cleanly even when
+# `workloads/wordpress/wordpress.yaml`), so this file applies cleanly even when
 # optional workloads are not deployed.
 #
 # In Cilium, attaching ANY egress or egressDeny rule to an endpoint enables

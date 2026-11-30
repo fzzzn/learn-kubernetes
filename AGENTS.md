@@ -11,10 +11,12 @@ commands against a live cluster.
   `templatefile`; that cloud-init script is the entire bootstrap (CA, audit
   policy, kubeadm, Gateway API CRDs, Cilium, CCM, Cinder CSI). Changing
   Kubernetes behaviour usually means editing this file, not a separate manifest.
-- `manifests/` - Post-bootstrap manifests and Helm values (`observability/`,
-  `security/`, `wordpress/`, `rancher/`, `metrics-server/`). Nothing here is
-  applied by cloud-init; `scripts/install-addons.sh` installs them with pinned
-  chart versions, and `scripts/pre-destroy.sh` tears them down in order.
+- `manifests/` - Post-bootstrap cluster add-on manifests and Helm values
+  (`observability/`, `security/`, `rancher/`, `metrics-server/`). Nothing here
+  is applied by cloud-init; `scripts/install-addons.sh` installs them with
+  pinned chart versions, and `scripts/pre-destroy.sh` tears them down in order.
+- `workloads/` - Application workloads (`wordpress/`), kept separate from
+  cluster add-ons so `manifests/` applies cleanly without any app deployed.
 - `docs/` - English prose. `docs/README.md` is the index; `readme.md` is the
   short landing page. Keep both link tables in sync when adding a doc.
 
@@ -159,9 +161,10 @@ ignored:
   costs another LB and floating IP.
 - The HTTP-01 solver is bound to a single Gateway, so one `Certificate` carries
   Grafana and Hubble, and one broken DNS record blocks both. WordPress and
-  Rancher each have their own Certificate and listener pair
-  (`wordpress-tls`, `rancher-tls`), so a missing record for either cannot stall
-  that renewal.
+  Rancher each have their own Certificate and listener pair (`wordpress-tls` in
+  `workloads/wordpress/gateway-route.yaml`, `rancher-tls` in
+  `manifests/observability/gateway.yaml`), so a missing record for either cannot
+  stall that renewal.
 - Routes from outside `monitoring` need an explicit `allowedRoutes` selector on
   their listener. New hostnames get their own listener; widening `from: Same`
   would let any namespace attach to the Grafana/Hubble listeners.

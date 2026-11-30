@@ -208,8 +208,7 @@ Rancher is needed) or follow the individual add-on guides below:
 | Rancher server | [rancher.md](rancher.md) |
 
 Redeploy any application workloads afterwards (for example
-`kubectl apply -f manifests/wordpress/wordpress.yaml`, see
-[wordpress.md](wordpress.md)).
+`kubectl apply -f workloads/wordpress/`, see [wordpress.md](wordpress.md)).
 
 Install them in that order. The Gateway references the `cilium` GatewayClass and
 the `letsencrypt-prod` issuer described in tls.md. The Cilium upgrade there uses

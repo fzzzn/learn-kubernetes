@@ -47,22 +47,6 @@ spec:
     name: letsencrypt-prod
     kind: ClusterIssuer
 ---
-# A separate Certificate and listener keep WordPress out of the Grafana/Hubble
-# certificate. A missing wordpress record then only blocks WordPress, instead of
-# stalling the renewal of all three names at once.
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: wordpress-tls
-  namespace: monitoring
-spec:
-  secretName: wordpress-tls
-  dnsNames:
-    - wordpress.local.my.id
-  issuerRef:
-    name: letsencrypt-prod
-    kind: ClusterIssuer
----
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
@@ -223,10 +207,11 @@ spec:
         certificateRefs:
           - kind: Secret
             name: public-tls
-    # Cilium separates the two HTTPS listeners by SNI, so WordPress gets its own
-    # certificate without touching the Grafana/Hubble one. The Selector pins the
-    # listener to the wordpress namespace using the label the API server sets on
-    # every namespace; `from: Same` would refuse routes outside monitoring.
+    # Cilium separates the HTTPS listeners by SNI, so the optional WordPress
+    # workload gets its own certificate without touching the Grafana/Hubble one.
+    # The `wordpress-tls` Certificate and HTTPRoutes live in
+    # `workloads/wordpress/gateway-route.yaml` so cert-manager only requests a
+    # certificate when WordPress is deployed.
     - name: wordpress-http
       hostname: wordpress.local.my.id
       protocol: HTTP
