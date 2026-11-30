@@ -101,3 +101,6 @@ kubectl -n wordpress exec deploy/wordpress -- tar -czf - -C /var/www/html wp-con
   `X-Forwarded-Proto: https` back to `$_SERVER['HTTPS']`. Without it WordPress
   writes `http://` URLs into the database and redirects in a loop.
 - `siteurl` and `home` are not automatic; see [siteurl and home](#siteurl-and-home).
+- The `wordpress` namespace enforces the `baseline` Pod Security standard, and
+  the bundled `wordpress-mariadb` `CiliumNetworkPolicy` restricts TCP `3306`
+  ingress to pods labelled `app: wordpress` (see [security.md](security.md)).

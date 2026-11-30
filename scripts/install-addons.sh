@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Install pinned post-bootstrap add-ons in the order required by docs/rebuild.md.
+# Install pinned post-bootstrap cluster add-ons in the order required by
+# docs/rebuild.md. Optional application workloads (such as WordPress) are
+# deployed separately from their own manifests.
 # Usage:
-#   scripts/install-addons.sh [--with-wordpress] [--with-rancher]
+#   scripts/install-addons.sh [--with-rancher]
 set -euo pipefail
 
 GATEWAY_API_VERSION="${GATEWAY_API_VERSION:-v1.6.3}"
@@ -12,15 +14,13 @@ ALLOY_VERSION="${ALLOY_VERSION:-1.16.0}"
 METRICS_SERVER_VERSION="${METRICS_SERVER_VERSION:-3.14.0}"
 RANCHER_VERSION="${RANCHER_VERSION:-2.15.3}"
 
-WITH_WORDPRESS=false
 WITH_RANCHER=false
 for arg in "$@"; do
   case "$arg" in
-    --with-wordpress) WITH_WORDPRESS=true ;;
-    --with-rancher)   WITH_RANCHER=true ;;
+    --with-rancher) WITH_RANCHER=true ;;
     *)
       echo "Unknown option: $arg" >&2
-      echo "Usage: $0 [--with-wordpress] [--with-rancher]" >&2
+      echo "Usage: $0 [--with-rancher]" >&2
       exit 1
       ;;
   esac
@@ -82,11 +82,6 @@ kubectl apply -f "${REPO_ROOT}/manifests/observability/dashboards/"
 kubectl apply -f "${REPO_ROOT}/manifests/observability/servicemonitors.yaml"
 kubectl apply -f "${REPO_ROOT}/manifests/observability/gateway.yaml"
 kubectl apply -f "${REPO_ROOT}/manifests/security/network-policies.yaml"
-
-if [ "$WITH_WORDPRESS" = "true" ]; then
-  echo "==> Deploying WordPress and MariaDB"
-  kubectl apply -f "${REPO_ROOT}/manifests/wordpress/wordpress.yaml"
-fi
 
 if [ "$WITH_RANCHER" = "true" ]; then
   echo "==> Installing Rancher (${RANCHER_VERSION})"

@@ -278,3 +278,22 @@ spec:
           requestRedirect:
             scheme: https
             statusCode: 301
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: wordpress-mariadb
+  namespace: wordpress
+spec:
+  description: "Allow MariaDB ingress on 3306/TCP only from WordPress pods in the same namespace"
+  endpointSelector:
+    matchLabels:
+      app: wordpress-mariadb
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: wordpress
+      toPorts:
+        - ports:
+            - port: "3306"
+              protocol: TCP

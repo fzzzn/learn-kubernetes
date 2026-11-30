@@ -142,11 +142,12 @@ add-ons are pinned in `scripts/install-addons.sh` and their respective guides:
 | Loki | chart 7.7.0 (app 3.6.20) |
 | Alloy | chart 1.16.0 (app v1.22.0) |
 | metrics-server | chart 3.14.0 (app 0.9.0) |
-| WordPress / MariaDB | 7.1.5-apache / 11.8.9 |
 | Rancher | 2.15.3 |
 
 Their install steps are in [tls.md](tls.md), [observability.md](observability.md),
-[metrics-server.md](metrics-server.md), and [rancher.md](rancher.md).
+[metrics-server.md](metrics-server.md), and [rancher.md](rancher.md). An example
+stateful application workload (`wordpress:7.1.5-apache` + `mariadb:11.8.9`) is
+documented separately in [wordpress.md](wordpress.md).
 
 ## Terminology
 

@@ -45,8 +45,8 @@ infra/                    OpenTofu configuration
 manifests/                Manifests for optional add-ons and workloads
   observability/          Grafana, Prometheus, Loki, Alloy, ServiceMonitors
     dashboards/           Grafana dashboard ConfigMaps
-  security/               Cilium cluster-wide and workload network policies
-  wordpress/              WordPress and MariaDB, with its HTTPRoutes
+  security/               Cluster-wide Cilium network policies
+  wordpress/              WordPress and MariaDB workload, HTTPRoutes, and network policy
   rancher/                Rancher server values and its HTTPRoutes
   metrics-server/         metrics API for kubectl top and HPA
 scripts/                  Helper scripts for add-on install and pre-destroy cleanup

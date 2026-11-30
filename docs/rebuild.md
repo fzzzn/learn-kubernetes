@@ -196,17 +196,20 @@ floating IP, so refresh it before running `kubectl`.
 ## Reinstall in-cluster add-ons
 
 `destroy` + `apply` replaces the VMs, so every resource stored inside the
-cluster is gone. Run `scripts/install-addons.sh --with-wordpress --with-rancher`
-or follow the individual guides below:
+cluster is gone. Run `scripts/install-addons.sh` (add `--with-rancher` if
+Rancher is needed) or follow the individual add-on guides below:
 
 | Add-on | Install guide |
 |---|---|
 | cert-manager (Gateway API CRDs and Cilium `gatewayAPI.enabled` are already enabled at bootstrap when `kube_proxy_replacement = true`) | [tls.md](tls.md) |
 | Grafana, Prometheus, Loki, Alloy, ServiceMonitors, and the public Gateway | [observability.md](observability.md) |
-| Cilium metadata, control-plane metrics, and workload network policies | [security.md](security.md) |
+| Cluster-wide Cilium network policies (metadata and control-plane metrics) | [security.md](security.md) |
 | metrics-server, for `kubectl top` and HPA | [metrics-server.md](metrics-server.md) |
-| WordPress and MariaDB | [wordpress.md](wordpress.md) |
 | Rancher server | [rancher.md](rancher.md) |
+
+Redeploy any application workloads afterwards (for example
+`kubectl apply -f manifests/wordpress/wordpress.yaml`, see
+[wordpress.md](wordpress.md)).
 
 Install them in that order. The Gateway references the `cilium` GatewayClass and
 the `letsencrypt-prod` issuer described in tls.md. The Cilium upgrade there uses

@@ -1,4 +1,7 @@
-# Cluster-wide guardrails and workload network isolation enforced by Cilium.
+# Cluster-wide Cilium guardrails. Workload-specific policies live next to their
+# workload manifests (for example `wordpress-mariadb` in
+# `manifests/wordpress/wordpress.yaml`), so this file applies cleanly even when
+# optional workloads are not deployed.
 #
 # In Cilium, attaching ANY egress or egressDeny rule to an endpoint enables
 # default-deny egress (`policy-verdict:none EGRESS DENIED`) unless
@@ -46,23 +49,4 @@ spec:
             - port: "10257"
               protocol: TCP
             - port: "10259"
-              protocol: TCP
----
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata:
-  name: wordpress-mariadb
-  namespace: wordpress
-spec:
-  description: "Allow MariaDB ingress on 3306/TCP only from WordPress pods in the same namespace"
-  endpointSelector:
-    matchLabels:
-      app: wordpress-mariadb
-  ingress:
-    - fromEndpoints:
-        - matchLabels:
-            app: wordpress
-      toPorts:
-        - ports:
-            - port: "3306"
               protocol: TCP

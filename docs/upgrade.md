@@ -336,8 +336,10 @@ independent of the Kubernetes version and can be bumped at any time:
 | Gateway API CRDs | `kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/<new>/standard-install.yaml` |
 | kube-prometheus-stack, Loki, Alloy | `helm -n monitoring upgrade <release> <chart> -f manifests/observability/<release>-values.yaml --reuse-values` |
 | metrics-server | `helm -n kube-system upgrade metrics-server metrics-server/metrics-server -f manifests/metrics-server/values.yaml` |
-| WordPress | See [wordpress.md](wordpress.md#upgrade): the tag, the rollout, and the database upgrade step. |
 | Rancher | `helm -n cattle-system upgrade rancher rancher-stable/rancher -f manifests/rancher/values.yaml --reuse-values` |
+
+For the WordPress application workload (image tag, rollout, and database schema
+step), see [wordpress.md](wordpress.md#upgrade).
 
 One ordering rule matters: upgrade the Gateway API CRDs before Cilium if the
 new CRD release is required by the Cilium version, and re-run
