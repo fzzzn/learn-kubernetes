@@ -18,6 +18,10 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: wordpress
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
 ---
 apiVersion: v1
 kind: Secret
@@ -98,11 +102,22 @@ spec:
               memory: 256Mi
             limits:
               memory: 1Gi
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          startupProbe:
+            exec:
+              command: ["healthcheck.sh", "--connect", "--innodb_initialized"]
+            periodSeconds: 5
+            failureThreshold: 30
           readinessProbe:
-            tcpSocket:
-              port: mysql
-            initialDelaySeconds: 10
+            exec:
+              command: ["healthcheck.sh", "--connect", "--innodb_initialized"]
             periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["healthcheck.sh", "--connect", "--innodb_initialized"]
+            periodSeconds: 30
           volumeMounts:
             - name: data
               mountPath: /var/lib/mysql
@@ -143,9 +158,9 @@ spec:
     spec:
       containers:
         - name: wordpress
-          # Moving tag: points at the newest stable Apache image. Pin a version
-          # (for example 7.1.5-apache) if you need reproducible redeploys.
-          image: wordpress:latest
+          # Pinned for reproducible redeploys; bump explicitly when upgrading
+          # (see docs/wordpress.md#upgrade).
+          image: wordpress:7.1.5-apache
           env:
             - name: WORDPRESS_DB_HOST
               value: wordpress-mariadb:3306
@@ -174,11 +189,34 @@ spec:
               memory: 256Mi
             limits:
               memory: 512Mi
-          readinessProbe:
-            tcpSocket:
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          startupProbe:
+            httpGet:
+              path: /wp-login.php
               port: http
-            initialDelaySeconds: 10
+              httpHeaders:
+                - name: X-Forwarded-Proto
+                  value: https
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /wp-login.php
+              port: http
+              httpHeaders:
+                - name: X-Forwarded-Proto
+                  value: https
             periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /wp-login.php
+              port: http
+              httpHeaders:
+                - name: X-Forwarded-Proto
+                  value: https
+            periodSeconds: 30
           volumeMounts:
             # Only wp-content is persistent. Core files come from the image, so
             # a new :latest tag actually upgrades WordPress on the next rollout.
