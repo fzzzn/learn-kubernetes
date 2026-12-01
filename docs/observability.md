@@ -66,13 +66,14 @@ installed in any order; the Loki datasource is resolved when you query it.
 
 ## Resource limits
 
-Every values file in `manifests/observability/` and `manifests/headlamp/` sets
-requests and a memory limit, sized from peaks measured on this cluster rather
-than from the chart defaults (which set none at all):
+Every values file in `manifests/observability/`, `manifests/headlamp/`, and
+`manifests/argocd/` sets requests and a memory limit, sized from peaks measured
+on this cluster rather than from the chart defaults (which set none at all):
 
 | Workload | Peak seen | Limit |
 |---|---|---|
 | Prometheus | 1543Mi | 2Gi |
+| Argo CD controller | >512Mi | 1536Mi |
 | Grafana | 558Mi | 768Mi |
 | Loki | 264Mi | 512Mi |
 | Alloy (per node) | 236Mi | 384Mi |

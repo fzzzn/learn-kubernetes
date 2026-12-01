@@ -52,7 +52,10 @@ generates a new sealing key that cannot decrypt the `SealedSecret`s in Git.
 | `4` | `wordpress` | Deploys `workloads/wordpress/` (`SealedSecret/wordpress` at wave `-1` inside the app) after `Gateway/public` and `cert-manager` are ready. |
 
 Argo CD pulls from `origin/main` on GitHub. Local commits do not deploy until
-pushed (`git push origin main`).
+pushed (`git push origin main`). `argocd-application-controller` sets a `1536Mi`
+memory limit in `manifests/argocd/values.yaml` because holding live cluster
+state and OpenAPI schemas while server-side-applying `kube-prometheus-stack`
+CRDs OOM-kills a `512Mi` limit.
 
 ## Sealing and rotating secrets
 
