@@ -84,6 +84,11 @@ alertmanager:
         memory: 128Mi
 
 prometheusOperator:
+  # Use cert-manager (Wave -1) instead of pre/post-upgrade kube-webhook-certgen
+  # Helm hook Jobs, which can stall Argo CD syncs if a hook self-deletes early.
+  admissionWebhooks:
+    certManager:
+      enabled: true
   resources:
     requests:
       cpu: 25m

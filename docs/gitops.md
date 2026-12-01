@@ -46,7 +46,7 @@ generates a new sealing key that cannot decrypt the `SealedSecret`s in Git.
 |---|---|---|
 | `-1` | `sealed-secrets`, `argocd`, `cert-manager`, `metrics-server`, `network-policies` | Controllers, CRDs (`ServerSideApply=true`), and cluster-wide Cilium policies must exist before workloads. |
 | `0` | `observability-secrets` | Creates `monitoring` namespace and `SealedSecret`s (`kube-prometheus-stack-grafana`, `hubble-auth`) before Grafana or Gateway deploys. |
-| `1` | `kube-prometheus-stack` | Installs Prometheus Operator CRDs (`ServiceMonitor`, `PodMonitor`, `PrometheusRule`) with `ServerSideApply=true` and `RespectIgnoreDifferences=true` for webhook `caBundle`. |
+| `1` | `kube-prometheus-stack` | Installs Prometheus Operator CRDs (`ServiceMonitor`, `PodMonitor`, `PrometheusRule`) with `ServerSideApply=true`, `RespectIgnoreDifferences=true` for webhook `caBundle`, and `admissionWebhooks.certManager.enabled: true`. |
 | `2` | `loki` | Installs single-binary Loki (`ServerSideApply=true`) and its push endpoint before Alloy starts shipping logs. |
 | `3` | `alloy`, `observability-config`, `headlamp`, `argocd-routes` | Ships logs, applies `gateway.yaml`, `servicemonitors.yaml`, and dashboards, and exposes Headlamp and Argo CD routes. |
 | `4` | `wordpress` | Deploys `workloads/wordpress/` (`SealedSecret/wordpress` at wave `-1` inside the app) after `Gateway/public` and `cert-manager` are ready. |
