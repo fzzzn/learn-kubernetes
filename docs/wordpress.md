@@ -9,18 +9,18 @@ credentials in `workloads/wordpress/sealed-secret.yaml`
 (`manifests/argocd/apps/wordpress.yaml`) reconciles this directory from
 `origin/main`.
 
+`manifests/argocd/apps/wordpress.yaml` (wave `4`) reconciles
+`workloads/wordpress/` from `origin/main` after `Gateway/public`,
+`cert-manager`, and `sealed-secrets-controller` are ready:
+
 ```bash
-kubectl apply -f manifests/observability/gateway.yaml   # shared Gateway + issuer
-kubectl apply -f workloads/wordpress/
+kubectl -n argocd get application wordpress
 kubectl -n wordpress get pods,pvc,httproute
 ```
 
-The Gateway file must be applied first when exposing over HTTPS: the routes in
-`workloads/wordpress/gateway-route.yaml` attach to the `wordpress-http` and
-`wordpress-https` listeners, and `wordpress-tls` uses the `letsencrypt-prod`
-ClusterIssuer in `monitoring`. To run WordPress locally with `port-forward`
-only (without Gateway API or `cert-manager`), apply just
-`workloads/wordpress/wordpress.yaml`.
+The routes in `workloads/wordpress/gateway-route.yaml` attach to the
+`wordpress-http` and `wordpress-https` listeners on `Gateway/public`, and
+`wordpress-tls` uses the `letsencrypt-prod` ClusterIssuer in `monitoring`.
 
 ## DNS
 
@@ -76,7 +76,8 @@ kubectl -n wordpress exec deploy/wordpress-mariadb -- sh -c \
 ## Upgrade
 
 1. Bump the pinned `image` tag in `workloads/wordpress/wordpress.yaml` (currently
-   `wordpress:7.1.5-apache`) and apply the Deployment.
+   `wordpress:7.1.5-apache`), commit, and push to `origin/main` so Argo CD rolls
+   out the Deployment.
 2. `kubectl -n wordpress rollout status deploy/wordpress`
 3. Run the database upgrade if the new version needs one. WordPress reports
    `Database Update Required` in `/wp-admin/` and refuses to serve until it runs:
@@ -102,8 +103,10 @@ kubectl -n wordpress exec deploy/wordpress -- tar -czf - -C /var/www/html wp-con
 
 - One replica each. Both volumes are `ReadWriteOnce`, so the strategy is
   `Recreate`; more replicas need `ReadWriteMany` storage for `wp-content`.
-- The passwords in the Secret are placeholders. Replace them before exposing the
-  site, and rotate them out of band rather than committing real ones.
+- Credentials live in `workloads/wordpress/sealed-secret.yaml`
+  (`SealedSecret/wordpress`). Rotate them with `kubeseal`, commit, and push to
+  `origin/main` rather than editing `Secret/wordpress` in place (see
+  [gitops.md](gitops.md#sealing-and-rotating-secrets)).
 - TLS terminates at the Gateway, so `WORDPRESS_CONFIG_EXTRA` maps
   `X-Forwarded-Proto: https` back to `$_SERVER['HTTPS']`. Without it WordPress
   writes `http://` URLs into the database and redirects in a loop.

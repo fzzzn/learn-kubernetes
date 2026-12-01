@@ -345,9 +345,8 @@ For the WordPress application workload (image tag, rollout, and database schema
 step), see [wordpress.md](wordpress.md#upgrade).
 
 One ordering rule matters: upgrade the Gateway API CRDs before Cilium if the
-new CRD release is required by the Cilium version, and let Argo CD (or
-`kubectl apply -f manifests/observability/gateway.yaml`) reconcile the listeners
-afterwards.
+new CRD release is required by the Cilium version, and let Argo CD reconcile
+`observability-config` afterwards so the listeners update.
 
 Check after any add-on upgrade:
 

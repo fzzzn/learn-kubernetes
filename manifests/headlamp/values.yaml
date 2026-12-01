@@ -1,9 +1,7 @@
 # Lightweight Kubernetes web UI (~35Mi RAM, zero CRDs, zero webhooks).
 # Chart: headlamp/headlamp
 #
-# helm repo add headlamp https://kubernetes-sigs.github.io/headlamp/
-# helm -n headlamp upgrade --install headlamp headlamp/headlamp \
-#   --create-namespace --version 0.46.0 -f manifests/headlamp/values.yaml
+# Reconciled by Argo CD via manifests/argocd/apps/headlamp.yaml.
 replicaCount: 1
 
 config:

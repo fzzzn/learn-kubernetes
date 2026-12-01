@@ -15,7 +15,9 @@ tofu -chdir=infra apply
 
 Credentials go in `infra/terraform.tfvars` (see
 [docs/infrastructure.md](docs/infrastructure.md)). The node bootstrap runs
-through cloud-init; no manual post-boot step is required.
+through cloud-init; no manual post-boot step is required. To deploy cluster
+add-ons and workloads via GitOps (Sealed Secrets + Argo CD), run
+`scripts/install-addons.sh` afterwards; see [docs/gitops.md](docs/gitops.md).
 
 ## Documentation
 

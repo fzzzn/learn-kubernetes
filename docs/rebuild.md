@@ -45,19 +45,24 @@ the VM, its boot volume, and its data are untouched.
 
 LoadBalancer Services and PersistentVolumeClaims create OpenStack resources
 that Terraform does not manage. Delete them first, or they survive the teardown
-and keep consuming quota.
+and keep consuming quota. Run `scripts/pre-destroy.sh` to execute the full
+GitOps-safe teardown order below:
 
-If a Gateway exists, delete it before the loop. Cilium owns the
-`LoadBalancer` Service and recreates it when only the Service is deleted:
+1. Delete all Argo CD `Application`s **first** so `selfHeal` does not recreate
+   `Gateway/public` or workloads mid-teardown:
+
+```bash
+kubectl -n argocd delete applications.argoproj.io --all --wait=true
+```
+
+2. Delete `Gateway/public` before any remaining `LoadBalancer` Services
+   (Cilium owns `cilium-gateway-public` and recreates it if only the Service is
+   deleted):
 
 ```bash
 kubectl get gateway --all-namespaces
 kubectl -n monitoring delete gateway public
-```
 
-Delete the Octavia load balancers behind `LoadBalancer` Services:
-
-```bash
 kubectl get service --all-namespaces \
   -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{.metadata.namespace} {.metadata.name}{"\n"}{end}' |
   while read -r namespace name; do
@@ -72,19 +77,17 @@ load balancer still uses it. Wait until this list is empty:
 openstack loadbalancer list
 ```
 
-Uninstall the stack that owns the claims before deleting the claims themselves.
-A PVC carries the `pvc-protection` finalizer until no pod mounts it, so deleting
-it while Prometheus or Loki still runs leaves every claim in `Terminating`, and
-the next command waits forever for them to go (`scripts/pre-destroy.sh` runs the
-full Argo CD, Gateway, LoadBalancer, release, namespace, and PVC cleanup below):
+3. Stop operators and stateful workloads before deleting PVCs. A PVC carries
+   the `pvc-protection` finalizer until no pod mounts it, so deleting it while
+   Prometheus or Loki still runs leaves every claim in `Terminating` and waits
+   forever:
 
 ```bash
-kubectl -n argocd delete applications.argoproj.io --all --wait=true
-kubectl -n monitoring delete gateway public
-helm -n monitoring uninstall alloy loki kube-prometheus-stack || true
-helm -n headlamp uninstall headlamp || true
+kubectl -n monitoring delete deploy/kube-prometheus-stack-operator --ignore-not-found --wait=true
+kubectl -n monitoring delete prometheus,alertmanager,sts,deploy,ds --all --ignore-not-found --wait=true
+kubectl -n wordpress delete deploy --all --ignore-not-found --wait=true
 helm -n argocd uninstall argocd || true
-kubectl delete namespace monitoring headlamp wordpress argocd
+kubectl delete namespace wordpress headlamp monitoring argocd
 ```
 
 Deleting the `wordpress` namespace also removes its routes, and Cilium drops

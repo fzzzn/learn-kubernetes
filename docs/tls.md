@@ -79,15 +79,14 @@ kubectl -n kube-system rollout status daemonset/cilium --timeout=10m
 
 ### cert-manager
 
-```bash
-helm repo add jetstack https://charts.jetstack.io
-helm repo update
+`manifests/argocd/apps/cert-manager.yaml` (wave `-1`) reconciles `cert-manager`
+(`v1.21.3`) from `manifests/cert-manager/values.yaml` (`crds.enabled: true`,
+`config.gatewayAPI.enabled: true`) once `scripts/install-addons.sh` runs (see
+[gitops.md](gitops.md)). Verify it with:
 
-helm upgrade --install cert-manager jetstack/cert-manager \
-  --namespace cert-manager --create-namespace \
-  --version v1.21.3 \
-  --set crds.enabled=true \
-  --set config.gatewayAPI.enabled=true
+```bash
+kubectl -n argocd get application cert-manager
+kubectl -n cert-manager get pods
 ```
 
 `config.gatewayAPI.enabled=true` is required; without it the issuer and the
@@ -99,6 +98,13 @@ kubectl -n cert-manager rollout restart deployment/cert-manager
 ```
 
 ## Deploy the application
+
+In this repository, workloads and routes are deployed through GitOps rather than
+`kubectl apply`: place manifests under `workloads/<app>/`, add listeners to
+`manifests/observability/gateway.yaml`, register
+`manifests/argocd/apps/<app>.yaml`, and push to `origin/main` (see
+[gitops.md](gitops.md#add-a-new-workload)). The standalone YAML below shows how
+each Gateway API and `cert-manager` resource fits together.
 
 ```yaml
 apiVersion: apps/v1

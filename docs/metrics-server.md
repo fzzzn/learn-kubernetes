@@ -6,17 +6,21 @@ bootstrap installs Cilium, the CCM, and Cinder CSI only; Prometheus scrapes
 cAdvisor and kubelet directly on a separate path, which is why dashboards worked
 while `kubectl top` returned `Metrics API not available`.
 
+After `scripts/install-addons.sh` bootstraps Argo CD,
+`manifests/argocd/apps/metrics-server.yaml` (wave `-1`) installs
+`metrics-server` (`3.14.0`) in `kube-system` using
+`manifests/metrics-server/values.yaml` (see [gitops.md](gitops.md)). Verify it
+with:
+
 ```bash
-helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
-helm repo update metrics-server
-
-helm -n kube-system install metrics-server metrics-server/metrics-server \
-  --version 3.14.0 -f manifests/metrics-server/values.yaml
-
+kubectl -n argocd get application metrics-server
 kubectl -n kube-system rollout status deploy/metrics-server
 kubectl get apiservice v1beta1.metrics.k8s.io     # Available=True
 kubectl top nodes
 ```
+
+To upgrade, bump `targetRevision` in
+`manifests/argocd/apps/metrics-server.yaml` and push to `origin/main`.
 
 Expect `Available=True` within about 30 seconds and node figures that roughly
 match Prometheus. The first `kubectl top pods` may report

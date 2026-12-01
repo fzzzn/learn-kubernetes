@@ -1,11 +1,8 @@
 # WordPress and MariaDB on Cinder volumes.
 #
-# Deploy standalone (no Gateway or cert-manager required):
-#   kubectl apply -f workloads/wordpress/wordpress.yaml
+# Reconciled from origin/main by Argo CD (manifests/argocd/apps/wordpress.yaml).
+# For local testing without DNS/TLS:
 #   kubectl -n wordpress port-forward svc/wordpress 8080:80
-#
-# Or deploy with HTTPS exposure through the shared `public` Gateway:
-#   kubectl apply -f workloads/wordpress/
 #
 # Both workloads use a ReadWriteOnce volume and a single replica, so their
 # strategy is Recreate. Raising the replica count requires ReadWriteMany storage

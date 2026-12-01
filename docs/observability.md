@@ -20,49 +20,29 @@ repository root, on a machine with `helm` and a working kubeconfig.
 
 - The cluster is up and `cilium status` is healthy.
 - The `csi-cinder-sc-delete` StorageClass exists, which the bootstrap creates.
-- `helm` is available. The control plane already has it at `/usr/local/bin/helm`.
 - For the Gateway exposure below, Cilium must run with kube-proxy replacement
   (`kube_proxy_replacement = true`). Cilium's Gateway API controller does not
   work with kube-proxy.
 
 ## Install
 
+`scripts/install-addons.sh` bootstraps Sealed Secrets and Argo CD, and
+`manifests/argocd/root-app.yaml` reconciles the observability stack from
+`origin/main` in sync-wave order (`observability-secrets` at wave `0`,
+`kube-prometheus-stack` at wave `1`, `loki` at wave `2`, and `alloy` +
+`observability-config` at wave `3`; see [gitops.md](gitops.md)).
+
 ```bash
-helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-helm repo add grafana https://grafana.github.io/helm-charts
-helm repo update
-
-kubectl create namespace monitoring
-
-helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
-  --namespace monitoring \
-  --version 93.5.0 \
-  --values manifests/observability/kube-prometheus-stack-values.yaml
-
-helm upgrade --install loki grafana/loki \
-  --namespace monitoring \
-  --version 7.7.0 \
-  --values manifests/observability/loki-values.yaml
-
-helm upgrade --install alloy grafana/alloy \
-  --namespace monitoring \
-  --version 1.16.0 \
-  --values manifests/observability/alloy-values.yaml
-
-kubectl apply -f manifests/observability/dashboards/
-kubectl apply -f manifests/observability/servicemonitors.yaml
+kubectl -n argocd get applications.argoproj.io
 ```
-
-`scripts/install-addons.sh` runs these pinned commands alongside `cert-manager`,
-`metrics-server`, `gateway.yaml`, the Cilium network policies, and `headlamp`.
 
 The Loki chart ships ten official dashboards (Writes, Reads, Chunks,
 Operational, and so on) plus their recording rules. The `alloy-dashboard`
 ConfigMap adds one dashboard for Alloy. Grafana's sidecar imports every
 ConfigMap labelled `grafana_dashboard: "1"` in its namespace.
 
-Loki comes before Alloy so the push endpoint already exists. Grafana can be
-installed in any order; the Loki datasource is resolved when you query it.
+Loki comes before Alloy (wave `2` before wave `3`) so the push endpoint already
+exists.
 
 ## Resource limits
 
@@ -97,8 +77,9 @@ The Prometheus and Alertmanager `config-reloader` sidecars cannot be limited
 this way: the `Prometheus` and `Alertmanager` custom resources have no field for
 container resources. They use about 24Mi.
 
-Raising one of these means re-running that chart's `helm upgrade` with the
-values file. Limits do not apply retroactively to running pods.
+Raising one of these means editing the values file, committing, and pushing to
+`origin/main` so Argo CD rolls out the updated pod spec. Limits do not apply
+retroactively to running pods.
 
 ## Verify
 
@@ -138,16 +119,20 @@ kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80
 ```
 
 Open <http://localhost:3000> and log in as `admin` with the password from
-`manifests/observability/kube-prometheus-stack-values.yaml` (`changeme` in the
-repository; change it before exposing Grafana).
+`SealedSecret/kube-prometheus-stack-grafana` in
+`manifests/sealed-secrets/secrets/monitoring.yaml` (referenced via
+`grafana.admin.existingSecret`).
 
-`adminPassword` only seeds an empty database. After the first start, change the
-password in the UI or with:
+`admin-password` only seeds an empty database on first boot. To rotate the
+password on an existing volume, run:
 
 ```bash
 kubectl -n monitoring exec deploy/kube-prometheus-stack-grafana -c grafana -- \
   grafana cli admin reset-admin-password '<new-password>'
 ```
+
+and re-seal `kube-prometheus-stack-grafana` with `kubeseal` + `git push` so
+future rebuilds match (see [gitops.md](gitops.md#sealing-and-rotating-secrets)).
 
 Grafana keeps its database on a 1Gi Cinder volume, so the password, extra users,
 API keys, and dashboard edits survive pod restarts. Keep a placeholder in the
@@ -215,13 +200,11 @@ solver route lives there and must match `/.well-known/acme-challenge/` before th
 HTTP listener's redirect to HTTPS. Without it the challenge answers `301` and
 never validates.
 
-Edit the ACME email in the ClusterIssuer, then apply:
+Edit the ACME email in `manifests/observability/gateway.yaml` if needed, commit,
+and push to `origin/main` so Argo CD (`observability-config`, wave `3`)
+reconciles the Gateway, `ClusterIssuer`, and routes.
 
-```bash
-kubectl apply -f manifests/observability/gateway.yaml
-```
-
-Read the floating IP and point the `A` records for all four names at it:
+Read the floating IP and point the `A` records for all five names at it:
 
 ```bash
 kubectl -n monitoring get service cilium-gateway-public
@@ -234,8 +217,8 @@ kubectl -n monitoring get certificate,challenge
 kubectl -n monitoring get gateway public
 ```
 
-Expected: `public-tls` (plus `headlamp-tls` and `wordpress-tls` once their route
-manifests are applied and DNS is pointed) become ready,
+Expected: `public-tls` (plus `headlamp-tls`, `argocd-tls`, and `wordpress-tls`
+once their route manifests are applied and DNS is pointed) become ready,
 the Gateway reports `PROGRAMMED=True` for active listeners, all hostnames serve
 a valid certificate, and `http://` redirects with `301`.
 
@@ -246,6 +229,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://hubble.local.my.id/
 curl -s -o /dev/null -w '%{http_code}\n' -u admin:changeme https://hubble.local.my.id/
 curl -I https://wordpress.local.my.id
 curl -I https://headlamp.local.my.id
+curl -I https://argocd.local.my.id
 ```
 
 The Hubble requests return `401` without credentials and `200` with them. Open
@@ -257,43 +241,51 @@ nothing rather than a broken relay.
 HTTP-01 needs every name to resolve to the load balancer from the public
 internet and port 80 to be reachable. If the names are internal only, use a
 DNS-01 solver or a self-signed issuer instead. The floating IP changes on a
-rebuild, so update all four records afterwards.
+rebuild, so update all five records afterwards.
 
 > Hubble UI has no authentication of its own, so the manifest puts an nginx
-> proxy (`hubble-auth`) in front of it with HTTP basic auth. Log in as `admin`
-> with the placeholder password `changeme`.
+> proxy (`hubble-auth`) in front of it with HTTP basic auth.
 
-Change the password before leaving it exposed. The proxy reads the htpasswd file
-on every request, so only the Secret needs updating:
+To rotate the basic-auth credential, generate a new `SealedSecret/hubble-auth`
+with `openssl passwd -apr1` + `kubeseal` in
+`manifests/sealed-secrets/secrets/monitoring.yaml`, commit, and push to
+`origin/main` (`sealed-secrets-controller` updates `Secret/hubble-auth`, which
+nginx re-reads on every request):
 
 ```bash
 printf 'admin:%s\n' "$(openssl passwd -apr1 'new-password')" > /tmp/htpasswd
 kubectl -n monitoring create secret generic hubble-auth \
-  --from-file=htpasswd=/tmp/htpasswd --dry-run=client -o yaml | kubectl apply -f -
+  --from-file=htpasswd=/tmp/htpasswd --dry-run=client -o yaml |
+  kubeseal --format yaml
+rm -f /tmp/htpasswd
 ```
-
-`kubectl apply -f manifests/observability/gateway.yaml` writes the placeholder
-back, so also replace the hash in the manifest if you want the repository to
-match the cluster.
 
 Basic auth is one shared credential with no logout and no per-user audit. For
 single sign-on, replace `hubble-auth` with `oauth2-proxy` in front of the same
 Service and keep the route unchanged.
 
-Remove the exposure when you are done:
-
-```bash
-kubectl delete -f manifests/observability/gateway.yaml
-```
-
-Cilium then deletes the Octavia load balancer and its floating IP.
+To remove the exposure, delete `manifests/observability/gateway.yaml` (or
+`manifests/argocd/apps/observability-config.yaml`) in Git and push before
+deleting `Gateway/public`, otherwise Argo CD `selfHeal` recreates it (see
+`scripts/pre-destroy.sh`). Cilium then deletes the Octavia load balancer and its
+floating IP.
 
 ## Uninstall
 
+To remove the observability stack while keeping the cluster, delete the
+observability `Application` files (`alloy.yaml`, `loki.yaml`,
+`kube-prometheus-stack.yaml`, `observability-config.yaml`,
+`observability-secrets.yaml`) from `manifests/argocd/apps/` and push to
+`origin/main` so `cluster-root` stops `selfHeal`, then run:
+
 ```bash
-helm -n monitoring uninstall alloy loki kube-prometheus-stack
+kubectl -n monitoring delete gateway public
+kubectl -n monitoring delete deploy/kube-prometheus-stack-operator --ignore-not-found --wait=true
+kubectl -n monitoring delete prometheus,alertmanager,sts,deploy,ds --all --ignore-not-found --wait=true
 kubectl delete namespace monitoring
 ```
+
+For a full cluster teardown, run `scripts/pre-destroy.sh` instead.
 
 All three claims use `csi-cinder-sc-delete`, so deleting the namespace also
 deletes the Cinder volumes. Nothing is left behind. Deleting the namespace also
@@ -304,10 +296,10 @@ Octavia load balancer behind it.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `no org id` in Grafana or Alloy logs | Loki runs with multi-tenancy (`auth_enabled: true`) and the request has no `X-Scope-OrgID` header. | The values file sets `loki.auth_enabled: false`. Re-run the Loki install after changing it. |
+| `no org id` in Grafana or Alloy logs | Loki runs with multi-tenancy (`auth_enabled: true`) and the request has no `X-Scope-OrgID` header. | The values file sets `loki.auth_enabled: false`. Commit and push `loki-values.yaml` so Argo CD syncs Loki. |
 | Grafana shows no logs | Alloy cannot reach Loki, or the datasource URL is wrong. | `kubectl -n monitoring logs ds/alloy` and check the push URL. |
 | PVC stays `Pending` | The StorageClass name does not exist. | `kubectl get storageclass` and fix `storageClassName` in the values files. |
-| Browser keeps asking for the Hubble password | The Secret holds a different htpasswd than the one you type, or the browser cached an old credential | Re-apply the Secret as shown in [Expose Hubble UI](#expose-grafana-and-hubble-with-gateway-api) and reopen the page in a private window. |
+| Browser keeps asking for the Hubble password | The Secret holds a different htpasswd than the one you type, or the browser cached an old credential | Re-seal `hubble-auth` in `manifests/sealed-secrets/secrets/monitoring.yaml`, push to `origin/main`, and reopen the page in a private window. |
 | Hubble UI loads but shows no flows | `hubble-relay` is not ready, or the selected namespace is idle | `kubectl -n kube-system get pods -l k8s-app=hubble-relay` and pick another namespace. |
 | `Certificate` stays `READY=False` for a public hostname | The DNS `A` record is missing or still cached, so HTTP-01 cannot validate | `dig +short @1.1.1.1 <hostname>`, fix the record, then `kubectl -n <namespace> delete challenge --all`. |
 | `Challenge` self-check fails with `no such host` while `dig` resolves | The solver validates from inside the cluster through CoreDNS, not from your workstation. A record created seconds ago is not cached yet. | Wait a few minutes and let cert-manager retry, or restart the order with `kubectl -n monitoring delete challenge --all`. |

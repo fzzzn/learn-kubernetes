@@ -1,8 +1,6 @@
 # metrics-server, so kubectl top and HPA work.
 #
-# helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
-# helm -n kube-system install metrics-server metrics-server/metrics-server \
-#   --version 3.14.0 -f manifests/metrics-server/values.yaml
+# Reconciled by Argo CD via manifests/argocd/apps/metrics-server.yaml.
 #
 # Nothing in cloud-init installs this: Prometheus scrapes cAdvisor directly, so
 # dashboards worked without it. The metrics API is a separate path that only

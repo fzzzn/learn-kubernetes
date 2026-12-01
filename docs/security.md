@@ -63,10 +63,14 @@ to those ports on `host` and `remote-node` entities from every namespace except
   and `manifests/sealed-secrets/secrets/monitoring.yaml`) rather than plaintext
   `Secret`s; see [gitops.md](gitops.md).
 
-## Apply and verify
+## Verify
+
+`manifests/argocd/apps/network-policies.yaml` (wave `-1`) reconciles
+`manifests/security/network-policies.yaml` from `origin/main`. Verify the sync
+and active policies with:
 
 ```bash
-kubectl apply -f manifests/security/network-policies.yaml
+kubectl -n argocd get application network-policies
 kubectl get ciliumclusterwidenetworkpolicy,ciliumnetworkpolicy -A
 ```
 

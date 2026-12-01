@@ -208,4 +208,6 @@ The same flag also enables Hubble and its UI. To publish the UI on
 To tear the cluster down and rebuild it from scratch, see
 [rebuild.md](rebuild.md). To move to newer Kubernetes or Cilium versions, see
 [upgrade.md](upgrade.md). To expose an application over HTTPS, see
-[tls.md](tls.md).
+[tls.md](tls.md). Post-bootstrap add-ons and workloads are reconciled from Git
+by Argo CD and Sealed Secrets after running `scripts/install-addons.sh` (see
+[gitops.md](gitops.md)).

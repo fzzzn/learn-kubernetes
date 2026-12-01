@@ -6,15 +6,14 @@ lightweight Kubernetes web UI (~17Mi measured peak, 128Mi limit, zero CRDs, zero
 admission webhooks) reconciled by Argo CD (`manifests/argocd/apps/headlamp.yaml`)
 after `scripts/install-addons.sh`; nothing in `infra/` depends on it.
 
-```bash
-helm repo add headlamp https://kubernetes-sigs.github.io/headlamp/
-helm repo update headlamp
+`manifests/argocd/apps/headlamp.yaml` (wave `3`) deploys both the `headlamp`
+`0.46.0` chart with `manifests/headlamp/values.yaml` and
+`manifests/headlamp/gateway-route.yaml` from `origin/main` after
+`scripts/install-addons.sh` runs:
 
-kubectl apply -f manifests/observability/gateway.yaml   # headlamp-http/headlamp-https listeners
-helm -n headlamp upgrade --install headlamp headlamp/headlamp \
-  --create-namespace --version 0.46.0 -f manifests/headlamp/values.yaml
+```bash
+kubectl -n argocd get application headlamp
 kubectl -n headlamp rollout status deploy/headlamp
-kubectl apply -f manifests/headlamp/gateway-route.yaml  # headlamp-tls + HTTPRoutes
 ```
 
 `headlamp-tls` lives in `monitoring` (defined in
@@ -78,18 +77,16 @@ once DNS points to the Gateway, HTTP returns `301` to HTTPS, and HTTPS returns
 
 ## Upgrade and uninstall
 
-Upgrade Headlamp with a newer chart `--version`, keeping the same values file:
+Upgrade Headlamp by bumping `targetRevision` in
+`manifests/argocd/apps/headlamp.yaml` (or editing `manifests/headlamp/values.yaml`),
+committing, and pushing to `origin/main` so Argo CD rolls out the change.
 
-```bash
-helm -n headlamp upgrade headlamp headlamp/headlamp \
-  --version <new> -f manifests/headlamp/values.yaml
-```
-
-Uninstall the routes, release, and namespace cleanly (Headlamp installs no CRDs
-or extra namespaces):
+To uninstall, delete `manifests/argocd/apps/headlamp.yaml` (and the
+`headlamp-*` listeners in `manifests/observability/gateway.yaml` if retiring
+the hostname), commit, and push so `cluster-root` prunes the `Application` and
+stops `selfHeal`, then remove the routes and namespace:
 
 ```bash
 kubectl delete -f manifests/headlamp/gateway-route.yaml
-helm -n headlamp uninstall headlamp
 kubectl delete namespace headlamp
 ```
