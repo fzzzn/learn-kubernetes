@@ -12,7 +12,7 @@ commands against a live cluster.
   policy, kubeadm, Gateway API CRDs, Cilium, CCM, Cinder CSI). Changing
   Kubernetes behaviour usually means editing this file, not a separate manifest.
 - `manifests/` - Post-bootstrap cluster add-on manifests and Helm values
-  (`observability/`, `security/`, `rancher/`, `metrics-server/`). Nothing here
+  (`observability/`, `security/`, `headlamp/`, `metrics-server/`). Nothing here
   is applied by cloud-init; `scripts/install-addons.sh` installs them with
   pinned chart versions, and `scripts/pre-destroy.sh` tears them down in order.
 - `workloads/` - Application workloads (`wordpress/`), kept separate from
@@ -155,16 +155,16 @@ ignored:
 - Docs in English, chat replies in Indonesian or English.
 - Keep commits logical and scoped; do not push.
 - One Gateway (`public` in `monitoring`) serves `grafana.local.my.id`,
-  `hubble.local.my.id`, `wordpress.local.my.id`, and `rancher.local.my.id`
+  `hubble.local.my.id`, `wordpress.local.my.id`, and `headlamp.local.my.id`
   through one Octavia LB. `manifests/observability/gateway.yaml` is the only
   exposure manifest; do not reintroduce a second Gateway without asking, it
   costs another LB and floating IP.
 - The HTTP-01 solver is bound to a single Gateway, so one `Certificate` carries
   Grafana and Hubble, and one broken DNS record blocks both. WordPress and
-  Rancher each have their own Certificate and listener pair (`wordpress-tls` in
-  `workloads/wordpress/gateway-route.yaml`, `rancher-tls` in
-  `manifests/observability/gateway.yaml`), so a missing record for either cannot
-  stall that renewal.
+  Headlamp each have their own Certificate and listener pair (`wordpress-tls` in
+  `workloads/wordpress/gateway-route.yaml`, `headlamp-tls` in
+  `manifests/headlamp/gateway-route.yaml`), so a missing record for either
+  cannot stall that renewal.
 - Routes from outside `monitoring` need an explicit `allowedRoutes` selector on
   their listener. New hostnames get their own listener; widening `from: Same`
   would let any namespace attach to the Grafana/Hubble listeners.

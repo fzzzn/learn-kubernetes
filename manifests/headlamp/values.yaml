@@ -1,0 +1,40 @@
+# Lightweight Kubernetes web UI (~35Mi RAM, zero CRDs, zero webhooks).
+# Chart: headlamp/headlamp
+#
+# helm repo add headlamp https://kubernetes-sigs.github.io/headlamp/
+# helm -n headlamp upgrade --install headlamp headlamp/headlamp \
+#   --create-namespace --version 0.46.0 -f manifests/headlamp/values.yaml
+replicaCount: 1
+
+config:
+  inCluster: true
+  # Let Headlamp inspect Helm releases in the UI.
+  enableHelm: true
+  # Require every user to log in with a short-lived ServiceAccount token
+  # (`kubectl -n headlamp create token headlamp --duration=24h`) rather than
+  # granting anonymous access through the pod's own token.
+  unsafeUseServiceAccountToken: false
+
+clusterRoleBinding:
+  create: true
+  clusterRoleName: cluster-admin
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 100
+  runAsGroup: 101
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+  seccompProfile:
+    type: RuntimeDefault
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 32Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi

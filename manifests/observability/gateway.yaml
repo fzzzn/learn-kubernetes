@@ -1,4 +1,4 @@
-# Publishes Grafana, the Hubble UI, WordPress, and Rancher through one Cilium
+# Publishes Grafana, the Hubble UI, Headlamp, and WordPress through one Cilium
 # Gateway, so all four hostnames share a single Octavia load balancer and
 # floating IP. Cilium creates the LoadBalancer Service; the CCM turns it into an
 # Octavia load balancer.
@@ -9,9 +9,10 @@
 #
 # One Certificate covers Grafana and Hubble because HTTP-01 through the Gateway
 # can only reference a single parent Gateway. Renewal fails for both names if
-# either A record is missing. WordPress and Rancher each have their own
-# Certificate and listener pair so a missing record for either cannot stall that
-# renewal.
+# either A record is missing. Headlamp and WordPress each have their own
+# Certificate and listener pair (`manifests/headlamp/gateway-route.yaml` and
+# `workloads/wordpress/gateway-route.yaml`) so a missing record for either
+# cannot stall that renewal.
 #
 # Change the ACME email before applying. If a letsencrypt-prod ClusterIssuer
 # already exists, keep one copy and use the same email.
@@ -43,19 +44,6 @@ spec:
   dnsNames:
     - grafana.local.my.id
     - hubble.local.my.id
-  issuerRef:
-    name: letsencrypt-prod
-    kind: ClusterIssuer
----
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: rancher-tls
-  namespace: monitoring
-spec:
-  secretName: rancher-tls
-  dnsNames:
-    - rancher.local.my.id
   issuerRef:
     name: letsencrypt-prod
     kind: ClusterIssuer
@@ -239,10 +227,11 @@ spec:
         certificateRefs:
           - kind: Secret
             name: wordpress-tls
-    # Rancher lives in cattle-system, and its HTTP-01 solver route lives here in
-    # monitoring, so this listener admits both. Same reason as wordpress-http.
-    - name: rancher-http
-      hostname: rancher.local.my.id
+    # Headlamp lives in `headlamp`, and its HTTP-01 solver route lives here in
+    # `monitoring`, so this listener admits both. `headlamp-tls` and the routes
+    # live in `manifests/headlamp/gateway-route.yaml`.
+    - name: headlamp-http
+      hostname: headlamp.local.my.id
       protocol: HTTP
       port: 80
       allowedRoutes:
@@ -252,9 +241,9 @@ spec:
             matchExpressions:
               - key: kubernetes.io/metadata.name
                 operator: In
-                values: [cattle-system, monitoring]
-    - name: rancher-https
-      hostname: rancher.local.my.id
+                values: [headlamp, monitoring]
+    - name: headlamp-https
+      hostname: headlamp.local.my.id
       protocol: HTTPS
       port: 443
       allowedRoutes:
@@ -262,12 +251,12 @@ spec:
           from: Selector
           selector:
             matchLabels:
-              kubernetes.io/metadata.name: cattle-system
+              kubernetes.io/metadata.name: headlamp
       tls:
         mode: Terminate
         certificateRefs:
           - kind: Secret
-            name: rancher-tls
+            name: headlamp-tls
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute

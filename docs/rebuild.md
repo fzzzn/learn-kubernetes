@@ -80,9 +80,8 @@ full Gateway, LoadBalancer, release, namespace, and PVC cleanup below):
 
 ```bash
 helm -n monitoring uninstall alloy loki kube-prometheus-stack
-helm -n cattle-system uninstall rancher
-kubectl delete namespace monitoring wordpress
-kubectl delete namespace $(kubectl get ns -o name | grep '^namespace/cattle-' | cut -d/ -f2)
+helm -n headlamp uninstall headlamp
+kubectl delete namespace monitoring headlamp wordpress
 ```
 
 Deleting the `wordpress` namespace also removes its routes, and Cilium drops
@@ -196,8 +195,8 @@ floating IP, so refresh it before running `kubectl`.
 ## Reinstall in-cluster add-ons
 
 `destroy` + `apply` replaces the VMs, so every resource stored inside the
-cluster is gone. Run `scripts/install-addons.sh` (add `--with-rancher` if
-Rancher is needed) or follow the individual add-on guides below:
+cluster is gone. Run `scripts/install-addons.sh` or follow the individual
+add-on guides below:
 
 | Add-on | Install guide |
 |---|---|
@@ -205,7 +204,7 @@ Rancher is needed) or follow the individual add-on guides below:
 | Grafana, Prometheus, Loki, Alloy, ServiceMonitors, and the public Gateway | [observability.md](observability.md) |
 | Cluster-wide Cilium network policies (metadata and control-plane metrics) | [security.md](security.md) |
 | metrics-server, for `kubectl top` and HPA | [metrics-server.md](metrics-server.md) |
-| Rancher server | [rancher.md](rancher.md) |
+| Headlamp web UI | [headlamp.md](headlamp.md) |
 
 Redeploy any application workloads afterwards (for example
 `kubectl apply -f workloads/wordpress/`, see [wordpress.md](wordpress.md)).
@@ -230,7 +229,7 @@ kubectl -n monitoring get service cilium-gateway-public
 ```
 
 Point the `A` records for `grafana.local.my.id`, `hubble.local.my.id`,
-`wordpress.local.my.id`, and `rancher.local.my.id` at that address, then wait
+`wordpress.local.my.id`, and `headlamp.local.my.id` at that address, then wait
 for the certificates:
 
 ```bash
@@ -239,6 +238,6 @@ kubectl -n monitoring get certificate,challenge
 
 `public-tls` stays `READY=False` and the Gateway exposes only port 80 until both
 names resolve to the new address. One `Certificate` carries Grafana and Hubble,
-so a missing record blocks the other one too. WordPress and Rancher each have
-their own Certificate (`wordpress-tls`, `rancher-tls`), so a missing record for
+so a missing record blocks the other one too. WordPress and Headlamp each have
+their own Certificate (`wordpress-tls`, `headlamp-tls`), so a missing record for
 either only affects that one site.

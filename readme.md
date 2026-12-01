@@ -33,7 +33,7 @@ through cloud-init; no manual post-boot step is required.
 | [docs/observability.md](docs/observability.md) | Grafana, Prometheus, Loki, Alloy, and Hubble access over HTTPS. |
 | [docs/metrics-server.md](docs/metrics-server.md) | `kubectl top`, HPA, and VPA support. |
 | [docs/wordpress.md](docs/wordpress.md) | WordPress and MariaDB, exposed over HTTPS with upgrades. |
-| [docs/rancher.md](docs/rancher.md) | Rancher server, exposed through the same Gateway. |
+| [docs/headlamp.md](docs/headlamp.md) | Headlamp web UI, exposed through the same Gateway. |
 
 ## Repository layout
 
@@ -46,7 +46,7 @@ manifests/                Manifests and Helm values for optional cluster add-ons
   observability/          Grafana, Prometheus, Loki, Alloy, ServiceMonitors, Gateway
     dashboards/           Grafana dashboard ConfigMaps
   security/               Cluster-wide Cilium network policies
-  rancher/                Rancher server values and its HTTPRoutes
+  headlamp/               Headlamp web UI values, TLS Certificate, and HTTPRoutes
   metrics-server/         metrics API for kubectl top and HPA
 workloads/                Example application workloads
   wordpress/              WordPress and MariaDB, TLS Certificate, HTTPRoutes, and network policy

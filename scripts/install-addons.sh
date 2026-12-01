@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Install pinned post-bootstrap cluster add-ons in the order required by
 # docs/rebuild.md. Optional application workloads (such as WordPress) are
-# deployed separately from their own manifests.
+# deployed separately from `workloads/`.
 # Usage:
-#   scripts/install-addons.sh [--with-rancher]
+#   scripts/install-addons.sh
 set -euo pipefail
 
 GATEWAY_API_VERSION="${GATEWAY_API_VERSION:-v1.6.3}"
@@ -12,19 +12,7 @@ KUBE_PROMETHEUS_STACK_VERSION="${KUBE_PROMETHEUS_STACK_VERSION:-93.5.0}"
 LOKI_VERSION="${LOKI_VERSION:-7.7.0}"
 ALLOY_VERSION="${ALLOY_VERSION:-1.16.0}"
 METRICS_SERVER_VERSION="${METRICS_SERVER_VERSION:-3.14.0}"
-RANCHER_VERSION="${RANCHER_VERSION:-2.15.3}"
-
-WITH_RANCHER=false
-for arg in "$@"; do
-  case "$arg" in
-    --with-rancher) WITH_RANCHER=true ;;
-    *)
-      echo "Unknown option: $arg" >&2
-      echo "Usage: $0 [--with-rancher]" >&2
-      exit 1
-      ;;
-  esac
-done
+HEADLAMP_VERSION="${HEADLAMP_VERSION:-0.46.0}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -37,9 +25,7 @@ helm repo add jetstack https://charts.jetstack.io
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
 helm repo add grafana https://grafana.github.io/helm-charts
 helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
-if [ "$WITH_RANCHER" = "true" ]; then
-  helm repo add rancher-stable https://releases.rancher.com/server-charts/stable
-fi
+helm repo add headlamp https://kubernetes-sigs.github.io/headlamp/
 helm repo update
 
 echo "==> Installing cert-manager (${CERT_MANAGER_VERSION})"
@@ -83,16 +69,13 @@ kubectl apply -f "${REPO_ROOT}/manifests/observability/servicemonitors.yaml"
 kubectl apply -f "${REPO_ROOT}/manifests/observability/gateway.yaml"
 kubectl apply -f "${REPO_ROOT}/manifests/security/network-policies.yaml"
 
-if [ "$WITH_RANCHER" = "true" ]; then
-  echo "==> Installing Rancher (${RANCHER_VERSION})"
-  kubectl create namespace cattle-system --dry-run=client -o yaml | kubectl apply -f -
-  helm upgrade --install rancher rancher-stable/rancher \
-    --namespace cattle-system \
-    --version "${RANCHER_VERSION}" \
-    --values "${REPO_ROOT}/manifests/rancher/values.yaml" \
-    --wait --timeout 10m
-  kubectl apply -f "${REPO_ROOT}/manifests/rancher/gateway-route.yaml"
-fi
+echo "==> Installing Headlamp (${HEADLAMP_VERSION})"
+helm upgrade --install headlamp headlamp/headlamp \
+  --namespace headlamp --create-namespace \
+  --version "${HEADLAMP_VERSION}" \
+  --values "${REPO_ROOT}/manifests/headlamp/values.yaml" \
+  --wait --timeout 5m
+kubectl apply -f "${REPO_ROOT}/manifests/headlamp/gateway-route.yaml"
 
 echo "==> Add-on installation complete."
 echo "Gateway LoadBalancer Service:"

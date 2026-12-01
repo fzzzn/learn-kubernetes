@@ -336,7 +336,7 @@ independent of the Kubernetes version and can be bumped at any time:
 | Gateway API CRDs | `kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/<new>/standard-install.yaml` |
 | kube-prometheus-stack, Loki, Alloy | `helm -n monitoring upgrade <release> <chart> -f manifests/observability/<release>-values.yaml --reuse-values` |
 | metrics-server | `helm -n kube-system upgrade metrics-server metrics-server/metrics-server -f manifests/metrics-server/values.yaml` |
-| Rancher | `helm -n cattle-system upgrade rancher rancher-stable/rancher -f manifests/rancher/values.yaml --reuse-values` |
+| Headlamp | `helm -n headlamp upgrade headlamp headlamp/headlamp -f manifests/headlamp/values.yaml` |
 
 For the WordPress application workload (image tag, rollout, and database schema
 step), see [wordpress.md](wordpress.md#upgrade).

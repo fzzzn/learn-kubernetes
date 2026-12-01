@@ -66,14 +66,13 @@ installed in any order; the Loki datasource is resolved when you query it.
 
 ## Resource limits
 
-Every values file in `manifests/observability/` and `manifests/rancher/` sets
+Every values file in `manifests/observability/` and `manifests/headlamp/` sets
 requests and a memory limit, sized from peaks measured on this cluster rather
 than from the chart defaults (which set none at all):
 
 | Workload | Peak seen | Limit |
 |---|---|---|
 | Prometheus | 761Mi | 2Gi |
-| Rancher | 1497Mi | 2Gi |
 | Grafana | 558Mi | 768Mi |
 | Loki | 264Mi | 512Mi |
 | Alloy (per node) | 236Mi | 384Mi |
@@ -81,6 +80,7 @@ than from the chart defaults (which set none at all):
 | kube-state-metrics | 52Mi | 192Mi |
 | Alertmanager | 53Mi | 128Mi |
 | node-exporter | 21Mi | 128Mi |
+| Headlamp | 12Mi | 128Mi |
 | Loki canary | 28Mi | 64Mi |
 | Loki gateway, Grafana sidecars | ~80Mi | 64Mi / 128Mi |
 
@@ -94,10 +94,6 @@ itself.
 The Prometheus and Alertmanager `config-reloader` sidecars cannot be limited
 this way: the `Prometheus` and `Alertmanager` custom resources have no field for
 container resources. They use about 21Mi.
-
-Rancher's limit is deliberately generous: its first-boot chart installation
-burst to 1497Mi, and a tighter limit OOM-kills it mid-install, which leaves
-system releases in `pending-install` (see [rancher.md](rancher.md)).
 
 Raising one of these means re-running that chart's `helm upgrade` with the
 values file. Limits do not apply retroactively to running pods.
@@ -173,7 +169,7 @@ Cilium Gateway, so they share a single Octavia load balancer and floating IP:
 | `grafana.local.my.id` | `kube-prometheus-stack-grafana` |
 | `hubble.local.my.id` | `hubble-auth`, an nginx proxy in front of `hubble-ui` |
 | `wordpress.local.my.id` | `wordpress` in the `wordpress` namespace |
-| `rancher.local.my.id` | `rancher` in the `cattle-system` namespace |
+| `headlamp.local.my.id` | `headlamp` in the `headlamp` namespace |
 
 This needs Cilium's kube-proxy replacement (`kube_proxy_replacement = true`,
 which already enables the Gateway API CRDs, `gatewayAPI.enabled=true`, and
@@ -195,12 +191,12 @@ overwrites the existing issuer.
 
 One `Certificate` carries Grafana and Hubble, because `gatewayHTTPRoute.parentRefs`
 accepts a single Gateway. Renewal fails for both names if either `A` record is
-missing. WordPress and Rancher each have their own Certificate (`wordpress-tls`
-in `workloads/wordpress/gateway-route.yaml`, `rancher-tls` in `gateway.yaml`)
-and listener pair (`wordpress-http`/`wordpress-https`,
-`rancher-http`/`rancher-https`), so a missing record for either only affects
-that site, and `wordpress-tls` is only requested when the WordPress workload is
-deployed.
+missing. WordPress and Headlamp each have their own Certificate
+(`wordpress-tls` in `workloads/wordpress/gateway-route.yaml`, `headlamp-tls` in
+`manifests/headlamp/gateway-route.yaml`) and listener pair
+(`wordpress-http`/`wordpress-https`, `headlamp-http`/`headlamp-https`), so a
+missing record for either only affects that site, and each Certificate is only
+requested when its route manifest is applied.
 
 Those listener pairs also accept routes from `monitoring`, because the HTTP-01
 solver route lives there and must match `/.well-known/acme-challenge/` before the
@@ -226,8 +222,8 @@ kubectl -n monitoring get certificate,challenge
 kubectl -n monitoring get gateway public
 ```
 
-Expected: `public-tls` (and `rancher-tls` if DNS is pointed, plus
-`wordpress-tls` once `workloads/wordpress/` is applied) become ready,
+Expected: `public-tls` (plus `headlamp-tls` and `wordpress-tls` once their route
+manifests are applied and DNS is pointed) become ready,
 the Gateway reports `PROGRAMMED=True` for active listeners, all hostnames serve
 a valid certificate, and `http://` redirects with `301`.
 

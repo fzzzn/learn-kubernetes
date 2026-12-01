@@ -14,7 +14,7 @@
 | [observability.md](observability.md) | Metrics, logs, dashboards, resource limits, and public HTTPS access to Grafana and Hubble. |
 | [metrics-server.md](metrics-server.md) | Enable `kubectl top`, HPA, and VPA with the metrics API, and why Prometheus does not replace it. |
 | [wordpress.md](wordpress.md) | Deploy WordPress and MariaDB, expose the site over HTTPS, and upgrade it. |
-| [rancher.md](rancher.md) | Install Rancher server on the lab cluster and expose it through the shared Gateway. |
+| [headlamp.md](headlamp.md) | Install Headlamp web UI on the cluster and expose it through the shared Gateway. |
 
 ## Suggested reading order
 
@@ -31,7 +31,7 @@
 9. [observability.md](observability.md) when you want metrics and logs.
 10. [metrics-server.md](metrics-server.md) when `kubectl top` or an autoscaler is needed.
 11. [wordpress.md](wordpress.md) when you want to run a real workload on it.
-12. [rancher.md](rancher.md) when you want a UI over the cluster itself.
+12. [headlamp.md](headlamp.md) when you want a lightweight web UI over the cluster.
 
 Use [manual-setup.md](manual-setup.md) as a reference for the bootstrap, or when
 building the cluster without the automation.
