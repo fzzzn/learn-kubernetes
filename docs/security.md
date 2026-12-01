@@ -52,8 +52,12 @@ to those ports on `host` and `remote-node` entities from every namespace except
   apply cleanly on a fresh cluster before any optional application is deployed.
 - **Pod Security Admission.** The `wordpress` namespace enforces the Kubernetes
   `baseline` profile and warns/audits against `restricted`.
-- **Default seccomp.** `KubeletConfiguration` sets `seccompDefault: true`, and
-  workload manifests explicitly set `seccompProfile.type: RuntimeDefault`.
+- **Default seccomp.** `KubeletConfiguration` sets `seccompDefault: true` on fresh
+  builds. Nodes booted before that change keep `seccompDefault: false` in
+  `/var/lib/kubelet/config.yaml` until rebuilt or refreshed via
+  `kubeadm upgrade node phase kubelet-config` and a kubelet restart (verify via
+  `/api/v1/nodes/<node>/proxy/configz`); workload manifests (`wordpress`,
+  `headlamp`) already set `seccompProfile.type: RuntimeDefault` explicitly.
 
 ## Apply and verify
 

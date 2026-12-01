@@ -66,16 +66,16 @@ which needs a forwarded or on-disk key for the worker.
 ```text
 +---------------------------- control plane -----------------------------+
 | kube-apiserver :6443      etcd :2379                                   |
-| kube-controller-manager   kube-scheduler                               |
-| coredns (one per node)    metrics-server                               |
-| cilium-agent              cilium-envoy                                 |
-| cilium-operator           openstack-cloud-controller-manager           |
-| openstack-cinder-csi-controllerplugin                                  |
+| kube-controller-manager   kube-scheduler          kubelet :10250       |
+| cilium-agent              cilium-envoy            cilium-operator      |
+| coredns (one per node)    openstack-cloud-controller-manager           |
+| openstack-cinder-csi-nodeplugin                                        |
 +------------------------------------------------------------------------+
 +------------------------------- workers --------------------------------+
-| kubelet :10250                                                         |
-| cilium-agent              cilium-envoy                                 |
-| coredns                   openstack-cinder-csi-nodeplugin              |
+| kubelet :10250            cilium-agent            cilium-envoy         |
+| coredns (one per node)    openstack-cinder-csi-nodeplugin              |
+| openstack-cinder-csi-controllerplugin                                  |
+| add-ons (cert-manager, metrics-server, observability, headlamp)        |
 +------------------------------------------------------------------------+
 ```
 
@@ -96,6 +96,7 @@ cloud-init runs on every node at first boot
   |    +- helm install CCM (node, node-lifecycle, service)
   |    +- helm install Cinder CSI
   |    +- scale/patch CoreDNS + PDB + wait for Ready nodes + cilium status
+  |    +- configure-backup.sh -> etcd-snapshot.timer + initial snapshot
   |
   +- workers
        +- verify CA hash + kubeadm join --config, retried until ready
@@ -121,8 +122,10 @@ in steps 3 and 4 back to kube-proxy iptables and disables Gateway API and Hubble
 
 | Component | Version | Source |
 |---|---|---|
-| Ubuntu | 26.04 LTS | `image_name` |
+| Ubuntu | 26.04.1 LTS (kernel 7.0) | `image_name` |
 | Kubernetes (kubelet, kubeadm, kubectl) | 1.36.6 | `pkgs.k8s.io` |
+| etcd | 3.6.8-0 | kubeadm |
+| CoreDNS | 1.14.2 | kubeadm |
 | Gateway API CRDs | 1.6.3 | `gateway_api_version` |
 | Cilium | 1.20.5 | Cilium CLI |
 | Cilium CLI | 0.20.3 | GitHub release |
@@ -130,7 +133,7 @@ in steps 3 and 4 back to kube-proxy iptables and disables Gateway API and Hubble
 | OpenStack CCM | chart 2.36.5, app v1.36.0 | cloud-provider-openstack |
 | Cinder CSI | chart 2.36.5, app v1.36.0 | cloud-provider-openstack |
 | kubeadm API | `v1beta4` | kubeadm |
-| containerd | distribution package | Ubuntu |
+| containerd | 2.2.2 | Ubuntu package |
 
 The bootstrap versions above are pinned in `infra/variables.tf`. The post-boot
 add-ons are pinned in `scripts/install-addons.sh` and their respective guides:

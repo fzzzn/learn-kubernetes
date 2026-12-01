@@ -54,7 +54,7 @@ kubectl apply -f manifests/observability/servicemonitors.yaml
 ```
 
 `scripts/install-addons.sh` runs these pinned commands alongside `cert-manager`,
-`metrics-server`, and the Cilium network policies.
+`metrics-server`, `gateway.yaml`, the Cilium network policies, and `headlamp`.
 
 The Loki chart ships ten official dashboards (Writes, Reads, Chunks,
 Operational, and so on) plus their recording rules. The `alloy-dashboard`
@@ -72,28 +72,29 @@ than from the chart defaults (which set none at all):
 
 | Workload | Peak seen | Limit |
 |---|---|---|
-| Prometheus | 761Mi | 2Gi |
+| Prometheus | 1543Mi | 2Gi |
 | Grafana | 558Mi | 768Mi |
 | Loki | 264Mi | 512Mi |
 | Alloy (per node) | 236Mi | 384Mi |
 | Prometheus Operator | 55Mi | 256Mi |
-| kube-state-metrics | 52Mi | 192Mi |
 | Alertmanager | 53Mi | 128Mi |
+| kube-state-metrics | 52Mi | 192Mi |
+| Loki canary | 33Mi | 64Mi |
 | node-exporter | 21Mi | 128Mi |
-| Headlamp | 12Mi | 128Mi |
-| Loki canary | 28Mi | 64Mi |
+| Headlamp | 17Mi | 128Mi |
 | Loki gateway, Grafana sidecars | ~80Mi | 64Mi / 128Mi |
 
-Before this, 73 containers ran without any memory limit while the scheduler saw
-only 1.2Gi of requests against 9Gi actually in use. After the pass above, 51
-containers still have none and requests total 1.89 cores / 3.61Gi. The remainder
-is deliberate: cilium, the CCM, Cinder CSI, etcd, and kube-apiserver are the
-control plane, where a wrong memory limit can leave the cluster unable to heal
-itself.
+Out of 75 running containers across 43 pods, 31 carry a memory limit and 44
+have none, while requests total 2.25 cores / 2.68Gi against roughly 10.3Gi in
+use across the four 8Gi nodes (32Gi total). Of the 44 unlimited containers, 34
+are `kube-system` control-plane, CNI, and CSI containers (where a tight memory
+limit risks cluster self-healing), 3 are `cert-manager`, and 7 are `monitoring`
+reloader/rules sidecars (`config-reloader` on Prometheus, Alertmanager, and
+Alloy, plus `loki-sc-rules` on Loki).
 
 The Prometheus and Alertmanager `config-reloader` sidecars cannot be limited
 this way: the `Prometheus` and `Alertmanager` custom resources have no field for
-container resources. They use about 21Mi.
+container resources. They use about 24Mi.
 
 Raising one of these means re-running that chart's `helm upgrade` with the
 values file. Limits do not apply retroactively to running pods.
@@ -157,7 +158,10 @@ repository and never commit the real password.
   from the control-plane components, and `{job="kube-apiserver-audit"}` shows
   API server audit records shipped from `/var/log/kubernetes/audit.log`.
 - **Explore** with the `Prometheus` datasource: `up` shows every scrape target,
-  including Cilium, Hubble, and cert-manager from `servicemonitors.yaml`.
+  including Cilium, Hubble, and cert-manager from `servicemonitors.yaml` (which
+  also defines certificate expiry alerts), and
+  `etcd_snapshot_last_success_timestamp_seconds` tracks etcd backups from the
+  host textfile collector.
 
 ## Expose Grafana and Hubble with Gateway API
 
@@ -228,11 +232,12 @@ the Gateway reports `PROGRAMMED=True` for active listeners, all hostnames serve
 a valid certificate, and `http://` redirects with `301`.
 
 ```bash
-kubectl -n monitoring get httproute -A
+kubectl get httproute -A
 curl -I https://grafana.local.my.id
 curl -s -o /dev/null -w '%{http_code}\n' https://hubble.local.my.id/
 curl -s -o /dev/null -w '%{http_code}\n' -u admin:changeme https://hubble.local.my.id/
 curl -I https://wordpress.local.my.id
+curl -I https://headlamp.local.my.id
 ```
 
 The Hubble requests return `401` without credentials and `200` with them. Open

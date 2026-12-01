@@ -47,7 +47,7 @@ kubeProxy:
 prometheus:
   prometheusSpec:
     retention: 7d
-    # Peak was 761Mi with 7 days of retention. 2Gi leaves room for compaction and
+    # Peak was 1543Mi with a full 7 days of retention. 2Gi leaves room for compaction and
     # a bigger scrape target count without OOMKilling the WAL.
     resources:
       requests:
