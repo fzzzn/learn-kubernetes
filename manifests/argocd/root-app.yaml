@@ -1,0 +1,20 @@
+# Root App-of-Apps that reconciles all cluster add-ons and workloads in
+# `manifests/argocd/apps/` ordered by `argocd.argoproj.io/sync-wave`.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-root
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/fzzzn/learn-kubernetes.git
+    targetRevision: main
+    path: manifests/argocd/apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

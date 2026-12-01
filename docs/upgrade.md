@@ -327,28 +327,32 @@ and boot-volume snapshots until the new version has run for a while.
 
 ## In-cluster add-ons
 
-These are installed by hand, so nothing upgrades them automatically. They are
-independent of the Kubernetes version and can be bumped at any time:
+Add-on charts and workloads are reconciled from `origin/main` by Argo CD
+([gitops.md](gitops.md)). Bump `targetRevision` in `manifests/argocd/apps/*.yaml`
+(or the image tag in `workloads/`) and push to roll out an upgrade;
+`scripts/install-addons.sh` pins the bootstrap versions for `sealed-secrets` and
+`argo-cd`.
 
-| Add-on | Upgrade |
+| Add-on | Where pinned |
 |---|---|
-| cert-manager | `helm -n cert-manager upgrade cert-manager jetstack/cert-manager --version <new> --reuse-values --set crds.enabled=true` |
-| Gateway API CRDs | `kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/<new>/standard-install.yaml` |
-| kube-prometheus-stack, Loki, Alloy | `helm -n monitoring upgrade <release> <chart> -f manifests/observability/<release>-values.yaml --reuse-values` |
-| metrics-server | `helm -n kube-system upgrade metrics-server metrics-server/metrics-server -f manifests/metrics-server/values.yaml` |
-| Headlamp | `helm -n headlamp upgrade headlamp headlamp/headlamp -f manifests/headlamp/values.yaml` |
+| `sealed-secrets`, `argo-cd` (bootstrap) | `scripts/install-addons.sh` + `manifests/argocd/apps/` |
+| `cert-manager`, `metrics-server` | `manifests/argocd/apps/{cert-manager,metrics-server}.yaml` |
+| Gateway API CRDs | `infra/variables.tf` + `scripts/install-addons.sh` |
+| `kube-prometheus-stack`, `loki`, `alloy` | `manifests/argocd/apps/{kube-prometheus-stack,loki,alloy}.yaml` |
+| `headlamp` | `manifests/argocd/apps/headlamp.yaml` |
 
 For the WordPress application workload (image tag, rollout, and database schema
 step), see [wordpress.md](wordpress.md#upgrade).
 
 One ordering rule matters: upgrade the Gateway API CRDs before Cilium if the
-new CRD release is required by the Cilium version, and re-run
-`manifests/observability/gateway.yaml` afterwards so the listeners reconcile.
+new CRD release is required by the Cilium version, and let Argo CD (or
+`kubectl apply -f manifests/observability/gateway.yaml`) reconcile the listeners
+afterwards.
 
 Check after any add-on upgrade:
 
 ```bash
-helm list -A
+kubectl -n argocd get applications.argoproj.io
 kubectl get certificate -n monitoring
 kubectl get gateway -n monitoring
 ```

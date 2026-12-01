@@ -76,12 +76,15 @@ Uninstall the stack that owns the claims before deleting the claims themselves.
 A PVC carries the `pvc-protection` finalizer until no pod mounts it, so deleting
 it while Prometheus or Loki still runs leaves every claim in `Terminating`, and
 the next command waits forever for them to go (`scripts/pre-destroy.sh` runs the
-full Gateway, LoadBalancer, release, namespace, and PVC cleanup below):
+full Argo CD, Gateway, LoadBalancer, release, namespace, and PVC cleanup below):
 
 ```bash
-helm -n monitoring uninstall alloy loki kube-prometheus-stack
-helm -n headlamp uninstall headlamp
-kubectl delete namespace monitoring headlamp wordpress
+kubectl -n argocd delete applications.argoproj.io --all --wait=true
+kubectl -n monitoring delete gateway public
+helm -n monitoring uninstall alloy loki kube-prometheus-stack || true
+helm -n headlamp uninstall headlamp || true
+helm -n argocd uninstall argocd || true
+kubectl delete namespace monitoring headlamp wordpress argocd
 ```
 
 Deleting the `wordpress` namespace also removes its routes, and Cilium drops
@@ -195,19 +198,22 @@ floating IP, so refresh it before running `kubectl`.
 ## Reinstall in-cluster add-ons
 
 `destroy` + `apply` replaces the VMs, so every resource stored inside the
-cluster is gone. Run `scripts/install-addons.sh` or follow the individual
-add-on guides below:
+cluster is gone. Run `scripts/install-addons.sh` (which restores
+`infra/sealed-secrets-key.yaml` if present, installs Sealed Secrets and
+Argo CD, and applies `manifests/argocd/root-app.yaml` to reconcile all add-ons
+and workloads) or follow the individual guides below:
 
 | Add-on | Install guide |
 |---|---|
+| Argo CD App-of-Apps and Sealed Secrets | [gitops.md](gitops.md) |
 | cert-manager (Gateway API CRDs and Cilium `gatewayAPI.enabled` are already enabled at bootstrap when `kube_proxy_replacement = true`) | [tls.md](tls.md) |
 | Grafana, Prometheus, Loki, Alloy, ServiceMonitors, and the public Gateway | [observability.md](observability.md) |
 | Cluster-wide Cilium network policies (metadata and control-plane metrics) | [security.md](security.md) |
 | metrics-server, for `kubectl top` and HPA | [metrics-server.md](metrics-server.md) |
 | Headlamp web UI | [headlamp.md](headlamp.md) |
 
-Redeploy any application workloads afterwards (for example
-`kubectl apply -f workloads/wordpress/`, see [wordpress.md](wordpress.md)).
+Application workloads in `workloads/` (such as WordPress, [wordpress.md](wordpress.md))
+are reconciled automatically by Argo CD as wave `4`.
 
 Install them in that order. The Gateway references the `cilium` GatewayClass and
 the `letsencrypt-prod` issuer described in tls.md. The Cilium upgrade there uses
@@ -229,8 +235,8 @@ kubectl -n monitoring get service cilium-gateway-public
 ```
 
 Point the `A` records for `grafana.local.my.id`, `hubble.local.my.id`,
-`wordpress.local.my.id`, and `headlamp.local.my.id` at that address, then wait
-for the certificates:
+`wordpress.local.my.id`, `headlamp.local.my.id`, and `argocd.local.my.id` at
+that address, then wait for the certificates:
 
 ```bash
 kubectl -n monitoring get certificate,challenge
@@ -238,6 +244,6 @@ kubectl -n monitoring get certificate,challenge
 
 `public-tls` stays `READY=False` and the Gateway exposes only port 80 until both
 names resolve to the new address. One `Certificate` carries Grafana and Hubble,
-so a missing record blocks the other one too. WordPress and Headlamp each have
-their own Certificate (`wordpress-tls`, `headlamp-tls`), so a missing record for
-either only affects that one site.
+so a missing record blocks the other one too. WordPress, Headlamp, and Argo CD
+each have their own Certificate (`wordpress-tls`, `headlamp-tls`, `argocd-tls`),
+so a missing record for any of them only affects that one site.

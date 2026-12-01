@@ -2,9 +2,9 @@
 
 Headlamp 0.46.0 runs in the `headlamp` namespace and is published at
 `https://headlamp.local.my.id` through the shared `public` Gateway. It is a
-lightweight Kubernetes web UI (~12Mi measured idle, 128Mi limit, zero CRDs, zero
-admission webhooks) installed by `scripts/install-addons.sh`; nothing in `infra/`
-depends on it.
+lightweight Kubernetes web UI (~17Mi measured peak, 128Mi limit, zero CRDs, zero
+admission webhooks) reconciled by Argo CD (`manifests/argocd/apps/headlamp.yaml`)
+after `scripts/install-addons.sh`; nothing in `infra/` depends on it.
 
 ```bash
 helm repo add headlamp https://kubernetes-sigs.github.io/headlamp/

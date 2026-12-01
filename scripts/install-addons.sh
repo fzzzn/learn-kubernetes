@@ -1,82 +1,62 @@
 #!/usr/bin/env bash
-# Install pinned post-bootstrap cluster add-ons in the order required by
-# docs/rebuild.md. Optional application workloads (such as WordPress) are
-# deployed separately from `workloads/`.
+# Bootstrap Sealed Secrets and Argo CD, then apply the root App-of-Apps
+# (`manifests/argocd/root-app.yaml`) so Argo CD reconciles all cluster add-ons
+# and workloads in sync-wave order. See docs/gitops.md and docs/rebuild.md.
 # Usage:
 #   scripts/install-addons.sh
 set -euo pipefail
 
 GATEWAY_API_VERSION="${GATEWAY_API_VERSION:-v1.6.3}"
-CERT_MANAGER_VERSION="${CERT_MANAGER_VERSION:-v1.21.3}"
-KUBE_PROMETHEUS_STACK_VERSION="${KUBE_PROMETHEUS_STACK_VERSION:-93.5.0}"
-LOKI_VERSION="${LOKI_VERSION:-7.7.0}"
-ALLOY_VERSION="${ALLOY_VERSION:-1.16.0}"
-METRICS_SERVER_VERSION="${METRICS_SERVER_VERSION:-3.14.0}"
-HEADLAMP_VERSION="${HEADLAMP_VERSION:-0.46.0}"
+SEALED_SECRETS_VERSION="${SEALED_SECRETS_VERSION:-2.22.0}"
+ARGOCD_VERSION="${ARGOCD_VERSION:-10.20.2}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SEALED_SECRETS_KEY_FILE="${SEALED_SECRETS_KEY_FILE:-${REPO_ROOT}/infra/sealed-secrets-key.yaml}"
 
 echo "==> Ensuring Gateway API CRDs (${GATEWAY_API_VERSION})"
 kubectl apply --server-side \
   -f "https://github.com/kubernetes-sigs/gateway-api/releases/download/${GATEWAY_API_VERSION}/standard-install.yaml"
 
 echo "==> Adding Helm repositories"
-helm repo add jetstack https://charts.jetstack.io
-helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-helm repo add grafana https://grafana.github.io/helm-charts
-helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
-helm repo add headlamp https://kubernetes-sigs.github.io/headlamp/
+helm repo add sealed-secrets https://bitnami.github.io/sealed-secrets
+helm repo add argo https://argoproj.github.io/argo-helm
 helm repo update
 
-echo "==> Installing cert-manager (${CERT_MANAGER_VERSION})"
-helm upgrade --install cert-manager jetstack/cert-manager \
-  --namespace cert-manager --create-namespace \
-  --version "${CERT_MANAGER_VERSION}" \
-  --set crds.enabled=true \
-  --set config.gatewayAPI.enabled=true \
-  --wait --timeout 5m
+if [ -f "${SEALED_SECRETS_KEY_FILE}" ]; then
+  echo "==> Restoring Sealed Secrets master key into kube-system"
+  kubectl -n kube-system apply -f "${SEALED_SECRETS_KEY_FILE}"
+fi
 
-echo "==> Installing metrics-server (${METRICS_SERVER_VERSION})"
-helm upgrade --install metrics-server metrics-server/metrics-server \
+echo "==> Installing Sealed Secrets (${SEALED_SECRETS_VERSION})"
+helm upgrade --install sealed-secrets-controller sealed-secrets/sealed-secrets \
   --namespace kube-system \
-  --version "${METRICS_SERVER_VERSION}" \
-  --values "${REPO_ROOT}/manifests/metrics-server/values.yaml" \
+  --version "${SEALED_SECRETS_VERSION}" \
+  --values "${REPO_ROOT}/manifests/sealed-secrets/values.yaml" \
   --wait --timeout 5m
 
-echo "==> Creating monitoring namespace and observability stack"
-kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
+if [ ! -f "${SEALED_SECRETS_KEY_FILE}" ]; then
+  echo "==> Backing up Sealed Secrets master key to ${SEALED_SECRETS_KEY_FILE}"
+  for _ in $(seq 1 15); do
+    if [ -n "$(kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key=active -o name)" ]; then
+      break
+    fi
+    sleep 2
+  done
+  (umask 077 && kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key=active -o yaml > "${SEALED_SECRETS_KEY_FILE}")
+fi
 
-helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
-  --namespace monitoring \
-  --version "${KUBE_PROMETHEUS_STACK_VERSION}" \
-  --values "${REPO_ROOT}/manifests/observability/kube-prometheus-stack-values.yaml" \
-  --wait --timeout 10m
-
-helm upgrade --install loki grafana/loki \
-  --namespace monitoring \
-  --version "${LOKI_VERSION}" \
-  --values "${REPO_ROOT}/manifests/observability/loki-values.yaml" \
-  --wait --timeout 10m
-
-helm upgrade --install alloy grafana/alloy \
-  --namespace monitoring \
-  --version "${ALLOY_VERSION}" \
-  --values "${REPO_ROOT}/manifests/observability/alloy-values.yaml" \
+echo "==> Installing Argo CD (${ARGOCD_VERSION})"
+helm upgrade --install argocd argo/argo-cd \
+  --namespace argocd --create-namespace \
+  --version "${ARGOCD_VERSION}" \
+  --values "${REPO_ROOT}/manifests/argocd/values.yaml" \
   --wait --timeout 5m
 
-kubectl apply -f "${REPO_ROOT}/manifests/observability/dashboards/"
-kubectl apply -f "${REPO_ROOT}/manifests/observability/servicemonitors.yaml"
-kubectl apply -f "${REPO_ROOT}/manifests/observability/gateway.yaml"
-kubectl apply -f "${REPO_ROOT}/manifests/security/network-policies.yaml"
+echo "==> Applying Argo CD root App-of-Apps"
+kubectl apply -f "${REPO_ROOT}/manifests/argocd/root-app.yaml"
 
-echo "==> Installing Headlamp (${HEADLAMP_VERSION})"
-helm upgrade --install headlamp headlamp/headlamp \
-  --namespace headlamp --create-namespace \
-  --version "${HEADLAMP_VERSION}" \
-  --values "${REPO_ROOT}/manifests/headlamp/values.yaml" \
-  --wait --timeout 5m
-kubectl apply -f "${REPO_ROOT}/manifests/headlamp/gateway-route.yaml"
-
-echo "==> Add-on installation complete."
-echo "Gateway LoadBalancer Service:"
-kubectl -n monitoring get service cilium-gateway-public
+echo "==> GitOps bootstrap complete."
+echo "Watch Argo CD reconcile add-ons and workloads:"
+echo "  kubectl -n argocd get applications.argoproj.io -w"
+echo "Initial Argo CD admin password:"
+echo "  kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo"

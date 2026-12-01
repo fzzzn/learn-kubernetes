@@ -1,8 +1,16 @@
 # Grafana, Prometheus, node-exporter, kube-state-metrics.
 # Chart: prometheus-community/kube-prometheus-stack
 grafana:
-  # Lab default. Change it before exposing Grafana outside the cluster.
-  adminPassword: changeme
+  # Credentials come from SealedSecret/kube-prometheus-stack-grafana
+  # (`manifests/sealed-secrets/secrets/monitoring.yaml`).
+  admin:
+    existingSecret: kube-prometheus-stack-grafana
+    userKey: admin-user
+    passwordKey: admin-password
+  # ReadWriteOnce Cinder PVC cannot multi-attach across worker nodes during a
+  # rolling update.
+  deploymentStrategy:
+    type: Recreate
   # Peak measured in this cluster was 558Mi (dashboard rendering). The limit is
   # ~1.4x that so a heavy dashboard cannot take down the node.
   resources:

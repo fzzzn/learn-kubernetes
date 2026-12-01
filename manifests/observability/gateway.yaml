@@ -1,5 +1,5 @@
-# Publishes Grafana, the Hubble UI, Headlamp, and WordPress through one Cilium
-# Gateway, so all four hostnames share a single Octavia load balancer and
+# Publishes Grafana, the Hubble UI, Headlamp, Argo CD, and WordPress through one
+# Cilium Gateway, so all five hostnames share a single Octavia load balancer and
 # floating IP. Cilium creates the LoadBalancer Service; the CCM turns it into an
 # Octavia load balancer.
 #
@@ -9,9 +9,10 @@
 #
 # One Certificate covers Grafana and Hubble because HTTP-01 through the Gateway
 # can only reference a single parent Gateway. Renewal fails for both names if
-# either A record is missing. Headlamp and WordPress each have their own
-# Certificate and listener pair (`manifests/headlamp/gateway-route.yaml` and
-# `workloads/wordpress/gateway-route.yaml`) so a missing record for either
+# either A record is missing. Headlamp, Argo CD, and WordPress each have their
+# own Certificate and listener pair (`manifests/headlamp/gateway-route.yaml`,
+# `manifests/argocd/gateway-route.yaml`, and
+# `workloads/wordpress/gateway-route.yaml`) so a missing record for any of them
 # cannot stall that renewal.
 #
 # Change the ACME email before applying. If a letsencrypt-prod ClusterIssuer
@@ -52,9 +53,8 @@ spec:
 # asks for HTTP basic auth. Credentials only travel over the HTTPS listener; the
 # HTTP listener redirects before any request reaches the proxy.
 #
-# The htpasswd below is the lab placeholder for user "admin" with password
-# "changeme". Re-applying this file resets it, so replace the hash here or
-# update the Secret out of band (see docs/observability.md).
+# Credentials live in `manifests/sealed-secrets/secrets/monitoring.yaml`
+# (`SealedSecret/hubble-auth`).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -92,16 +92,6 @@ data:
         proxy_send_timeout 3600s;
       }
     }
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: hubble-auth
-  namespace: monitoring
-type: Opaque
-stringData:
-  # admin / changeme
-  htpasswd: admin:$apr1$.VCEytz4$Z0kVliecuxK9XC8MYJBiA/
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -257,6 +247,36 @@ spec:
         certificateRefs:
           - kind: Secret
             name: headlamp-tls
+    # Argo CD lives in `argocd`, and its HTTP-01 solver route lives here in
+    # `monitoring`, so `argocd-http` admits both. `argocd-tls` and the routes
+    # live in `manifests/argocd/gateway-route.yaml`.
+    - name: argocd-http
+      hostname: argocd.local.my.id
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: [argocd, monitoring]
+    - name: argocd-https
+      hostname: argocd.local.my.id
+      protocol: HTTPS
+      port: 443
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: argocd
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: argocd-tls
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute

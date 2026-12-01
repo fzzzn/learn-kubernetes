@@ -158,14 +158,14 @@ repository and never commit the real password.
   from the control-plane components, and `{job="kube-apiserver-audit"}` shows
   API server audit records shipped from `/var/log/kubernetes/audit.log`.
 - **Explore** with the `Prometheus` datasource: `up` shows every scrape target,
-  including Cilium, Hubble, and cert-manager from `servicemonitors.yaml` (which
-  also defines certificate expiry alerts), and
+  including Cilium, Hubble, cert-manager, Argo CD, and Sealed Secrets from
+  `servicemonitors.yaml` (which also defines certificate expiry alerts), and
   `etcd_snapshot_last_success_timestamp_seconds` tracks etcd backups from the
   host textfile collector.
 
 ## Expose Grafana and Hubble with Gateway API
 
-`manifests/observability/gateway.yaml` publishes all four hostnames through one
+`manifests/observability/gateway.yaml` publishes all five hostnames through one
 Cilium Gateway, so they share a single Octavia load balancer and floating IP:
 
 | Hostname | Backend |
@@ -174,6 +174,11 @@ Cilium Gateway, so they share a single Octavia load balancer and floating IP:
 | `hubble.local.my.id` | `hubble-auth`, an nginx proxy in front of `hubble-ui` |
 | `wordpress.local.my.id` | `wordpress` in the `wordpress` namespace |
 | `headlamp.local.my.id` | `headlamp` in the `headlamp` namespace |
+| `argocd.local.my.id` | `argocd-server` in the `argocd` namespace |
+
+Credentials for `kube-prometheus-stack-grafana` and `hubble-auth` are stored
+as `SealedSecret`s in `manifests/sealed-secrets/secrets/monitoring.yaml` (see
+[gitops.md](gitops.md)).
 
 This needs Cilium's kube-proxy replacement (`kube_proxy_replacement = true`,
 which already enables the Gateway API CRDs, `gatewayAPI.enabled=true`, and
@@ -195,12 +200,14 @@ overwrites the existing issuer.
 
 One `Certificate` carries Grafana and Hubble, because `gatewayHTTPRoute.parentRefs`
 accepts a single Gateway. Renewal fails for both names if either `A` record is
-missing. WordPress and Headlamp each have their own Certificate
+missing. WordPress, Headlamp, and Argo CD each have their own Certificate
 (`wordpress-tls` in `workloads/wordpress/gateway-route.yaml`, `headlamp-tls` in
-`manifests/headlamp/gateway-route.yaml`) and listener pair
-(`wordpress-http`/`wordpress-https`, `headlamp-http`/`headlamp-https`), so a
-missing record for either only affects that site, and each Certificate is only
-requested when its route manifest is applied.
+`manifests/headlamp/gateway-route.yaml`, `argocd-tls` in
+`manifests/argocd/gateway-route.yaml`) and listener pair
+(`wordpress-http`/`wordpress-https`, `headlamp-http`/`headlamp-https`,
+`argocd-http`/`argocd-https`), so a missing record for any of them only affects
+that site, and each Certificate is only requested when its route manifest is
+applied.
 
 Those listener pairs also accept routes from `monitoring`, because the HTTP-01
 solver route lives there and must match `/.well-known/acme-challenge/` before the

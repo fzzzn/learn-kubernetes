@@ -15,27 +15,19 @@
 # changing the image tag upgrades the site; keeping core on the volume would
 # freeze it at whichever version first filled an empty directory.
 #
-# The passwords in the Secret are placeholders. Replace them before exposing the
-# site, and keep them out of git if this ever runs outside a lab.
+# Credentials live in `workloads/wordpress/sealed-secret.yaml`
+# (`SealedSecret/wordpress`), encrypted for the in-cluster Sealed Secrets
+# controller.
 apiVersion: v1
 kind: Namespace
 metadata:
   name: wordpress
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
   labels:
     pod-security.kubernetes.io/enforce: baseline
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: wordpress
-  namespace: wordpress
-type: Opaque
-stringData:
-  mariadb-root-password: changeme-root
-  mariadb-password: changeme
-  wordpress-password: changeme
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

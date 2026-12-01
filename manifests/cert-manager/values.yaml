@@ -1,0 +1,8 @@
+# cert-manager with Gateway API HTTP-01 solver support.
+# Chart: jetstack/cert-manager (https://charts.jetstack.io)
+crds:
+  enabled: true
+
+config:
+  gatewayAPI:
+    enabled: true

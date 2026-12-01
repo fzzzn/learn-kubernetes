@@ -58,6 +58,10 @@ to those ports on `host` and `remote-node` entities from every namespace except
   `kubeadm upgrade node phase kubelet-config` and a kubelet restart (verify via
   `/api/v1/nodes/<node>/proxy/configz`); workload manifests (`wordpress`,
   `headlamp`) already set `seccompProfile.type: RuntimeDefault` explicitly.
+- **Encrypted Secrets in Git.** Application and observability credentials are
+  stored as Bitnami `SealedSecret`s (`workloads/wordpress/sealed-secret.yaml`
+  and `manifests/sealed-secrets/secrets/monitoring.yaml`) rather than plaintext
+  `Secret`s; see [gitops.md](gitops.md).
 
 ## Apply and verify
 

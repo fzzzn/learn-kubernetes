@@ -11,3 +11,6 @@ override.tf.json
 *_override.tf
 *_override.tf.json
 .terraform.tfstate.lock.info
+
+# Sealed Secrets master key backup (never commit)
+*sealed-secrets-key*.yaml

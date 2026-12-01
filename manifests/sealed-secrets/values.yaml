@@ -1,0 +1,10 @@
+# Sealed Secrets controller in kube-system.
+# Chart: sealed-secrets/sealed-secrets (https://bitnami.github.io/sealed-secrets)
+fullnameOverride: sealed-secrets-controller
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 128Mi

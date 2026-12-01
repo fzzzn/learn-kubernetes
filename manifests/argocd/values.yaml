@@ -1,0 +1,71 @@
+# Single-replica (non-HA) Argo CD exposed behind Cilium Gateway API.
+# Chart: argo/argo-cd (https://argoproj.github.io/argo-helm)
+crds:
+  install: true
+  keep: true
+
+configs:
+  params:
+    # TLS terminates at `Gateway/public` Envoy; run argocd-server over plain
+    # HTTP inside the cluster so it does not redirect to self-signed HTTPS.
+    server.insecure: true
+
+dex:
+  enabled: false
+
+notifications:
+  enabled: false
+
+commitServer:
+  enabled: false
+
+redis-ha:
+  enabled: false
+
+controller:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  metrics:
+    enabled: true
+
+server:
+  service:
+    type: ClusterIP
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  metrics:
+    enabled: true
+
+repoServer:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 128Mi
+    limits:
+      memory: 384Mi
+  metrics:
+    enabled: true
+
+redis:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+applicationSet:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi

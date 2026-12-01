@@ -1,9 +1,13 @@
 # WordPress
 
 `workloads/wordpress/` runs WordPress and MariaDB in a `wordpress` namespace,
-each on its own Cinder volume (`workloads/wordpress/wordpress.yaml`), and
-publishes the site at `https://wordpress.local.my.id` through the shared
-`public` Gateway (`workloads/wordpress/gateway-route.yaml`).
+each on its own Cinder volume (`workloads/wordpress/wordpress.yaml`) with
+credentials in `workloads/wordpress/sealed-secret.yaml`
+(`SealedSecret/wordpress`), and publishes the site at
+`https://wordpress.local.my.id` through the shared `public` Gateway
+(`workloads/wordpress/gateway-route.yaml`). In GitOps mode, Argo CD
+(`manifests/argocd/apps/wordpress.yaml`) reconciles this directory from
+`origin/main`.
 
 ```bash
 kubectl apply -f manifests/observability/gateway.yaml   # shared Gateway + issuer

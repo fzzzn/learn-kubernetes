@@ -1,0 +1,55 @@
+# Exposes Argo CD through the shared `public` Gateway in `monitoring`
+# (`manifests/observability/gateway.yaml`), sharing the same Octavia load
+# balancer and floating IP as Grafana, Hubble, Headlamp, and WordPress.
+#
+# `argocd-tls` lives in `monitoring` so `Gateway/public` can read its Secret
+# without a cross-namespace ReferenceGrant. Point `argocd.local.my.id` at the
+# Gateway floating IP so HTTP-01 validation succeeds.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: argocd-tls
+  namespace: monitoring
+spec:
+  secretName: argocd-tls
+  dnsNames:
+    - argocd.local.my.id
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: argocd
+  namespace: argocd
+spec:
+  parentRefs:
+    - name: public
+      namespace: monitoring
+      sectionName: argocd-https
+  hostnames:
+    - argocd.local.my.id
+  rules:
+    - backendRefs:
+        - name: argocd-server
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: argocd-redirect
+  namespace: argocd
+spec:
+  parentRefs:
+    - name: public
+      namespace: monitoring
+      sectionName: argocd-http
+  hostnames:
+    - argocd.local.my.id
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301

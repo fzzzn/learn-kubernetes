@@ -146,9 +146,12 @@ add-ons are pinned in `scripts/install-addons.sh` and their respective guides:
 | Alloy | chart 1.16.0 (app v1.22.0) |
 | metrics-server | chart 3.14.0 (app 0.9.0) |
 | Headlamp | chart 0.46.0 (app 0.46.0) |
+| Argo CD | chart 10.20.2 (app v3.6.3) |
+| Sealed Secrets | chart 2.22.0 (app 0.41.2) |
 
-Their install steps are in [tls.md](tls.md), [observability.md](observability.md),
-[metrics-server.md](metrics-server.md), and [headlamp.md](headlamp.md). An example
+Their install steps and GitOps layout are in [tls.md](tls.md),
+[observability.md](observability.md), [metrics-server.md](metrics-server.md),
+[headlamp.md](headlamp.md), and [gitops.md](gitops.md). An example
 stateful application workload (`wordpress:7.1.5-apache` + `mariadb:11.8.9`) is
 documented separately in [wordpress.md](wordpress.md).
 

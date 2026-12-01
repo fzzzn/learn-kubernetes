@@ -11,18 +11,21 @@ commands against a live cluster.
   `templatefile`; that cloud-init script is the entire bootstrap (CA, audit
   policy, kubeadm, Gateway API CRDs, Cilium, CCM, Cinder CSI). Changing
   Kubernetes behaviour usually means editing this file, not a separate manifest.
-- `manifests/` - Post-bootstrap cluster add-on manifests and Helm values
-  (`observability/`, `security/`, `headlamp/`, `metrics-server/`). Nothing here
-  is applied by cloud-init; `scripts/install-addons.sh` installs them with
-  pinned chart versions, and `scripts/pre-destroy.sh` tears them down in order.
+- `manifests/` - Post-bootstrap cluster add-on manifests, Helm values, and
+  Argo CD App-of-Apps definitions (`argocd/`, `cert-manager/`, `headlamp/`,
+  `metrics-server/`, `observability/`, `sealed-secrets/`, `security/`). Nothing
+  here is applied by cloud-init; `scripts/install-addons.sh` bootstraps
+  Sealed Secrets and Argo CD, which reconciles the rest from `origin/main`, and
+  `scripts/pre-destroy.sh` tears them down in order.
 - `workloads/` - Application workloads (`wordpress/`), kept separate from
   cluster add-ons so `manifests/` applies cleanly without any app deployed.
 - `docs/` - English prose. `docs/README.md` is the index; `readme.md` is the
   short landing page. Keep both link tables in sync when adding a doc.
 
-`infra/terraform.tfvars` and `infra/terraform.tfstate` exist locally and are
-gitignored. Never commit them or paste their contents (credentials, VM password,
-bootstrap token).
+`infra/terraform.tfvars`, `infra/terraform.tfstate`, and
+`infra/sealed-secrets-key.yaml` exist locally and are gitignored. Never commit
+them or paste their contents (credentials, VM password, bootstrap token, or
+Sealed Secrets private key).
 
 ## Verify before claiming a change works
 
@@ -144,26 +147,32 @@ reinstalling them (`scripts/install-addons.sh`). Full sequence is in
 `docs/rebuild.md` (`scripts/pre-destroy.sh`). Two ordering rules that break if
 ignored:
 
-1. Delete the Gateway (`kubectl -n monitoring delete gateway public`) before
-   deleting LoadBalancer Services, otherwise Cilium recreates the Service.
-2. Uninstall the Helm releases before deleting PVCs. A mounted claim keeps the
-   `pvc-protection` finalizer and sits in `Terminating` forever. Scaling
-   Prometheus to zero does not help: the `Prometheus` CR restores the replica.
+1. Delete Argo CD `Application`s (`kubectl -n argocd delete applications.argoproj.io --all`)
+   and the Gateway (`kubectl -n monitoring delete gateway public`) before
+   deleting LoadBalancer Services, otherwise Argo CD `selfHeal` or Cilium
+   recreates the Service/Gateway.
+2. Uninstall any remaining Helm releases and workloads before deleting PVCs. A
+   mounted claim keeps the `pvc-protection` finalizer and sits in `Terminating`
+   forever. Scaling Prometheus to zero does not help: the `Prometheus` CR
+   restores the replica.
 
 ## Conventions
 
 - Docs in English, chat replies in Indonesian or English.
-- Keep commits logical and scoped; do not push.
+- Keep commits logical and scoped; do not push unless asked (note Argo CD
+  reconciles from `origin/main` when GitOps changes are pushed).
 - One Gateway (`public` in `monitoring`) serves `grafana.local.my.id`,
-  `hubble.local.my.id`, `wordpress.local.my.id`, and `headlamp.local.my.id`
-  through one Octavia LB. `manifests/observability/gateway.yaml` is the only
-  exposure manifest; do not reintroduce a second Gateway without asking, it
-  costs another LB and floating IP.
+  `hubble.local.my.id`, `wordpress.local.my.id`, `headlamp.local.my.id`, and
+  `argocd.local.my.id` through one Octavia LB.
+  `manifests/observability/gateway.yaml` is the only exposure manifest; do not
+  reintroduce a second Gateway without asking, it costs another LB and floating
+  IP.
 - The HTTP-01 solver is bound to a single Gateway, so one `Certificate` carries
-  Grafana and Hubble, and one broken DNS record blocks both. WordPress and
-  Headlamp each have their own Certificate and listener pair (`wordpress-tls` in
-  `workloads/wordpress/gateway-route.yaml`, `headlamp-tls` in
-  `manifests/headlamp/gateway-route.yaml`), so a missing record for either
+  Grafana and Hubble, and one broken DNS record blocks both. WordPress,
+  Headlamp, and Argo CD each have their own Certificate and listener pair
+  (`wordpress-tls` in `workloads/wordpress/gateway-route.yaml`, `headlamp-tls`
+  in `manifests/headlamp/gateway-route.yaml`, `argocd-tls` in
+  `manifests/argocd/gateway-route.yaml`), so a missing record for any of them
   cannot stall that renewal.
 - Routes from outside `monitoring` need an explicit `allowedRoutes` selector on
   their listener. New hostnames get their own listener; widening `from: Same`

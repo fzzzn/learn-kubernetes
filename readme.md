@@ -34,6 +34,7 @@ through cloud-init; no manual post-boot step is required.
 | [docs/metrics-server.md](docs/metrics-server.md) | `kubectl top`, HPA, and VPA support. |
 | [docs/wordpress.md](docs/wordpress.md) | WordPress and MariaDB, exposed over HTTPS with upgrades. |
 | [docs/headlamp.md](docs/headlamp.md) | Headlamp web UI, exposed through the same Gateway. |
+| [docs/gitops.md](docs/gitops.md) | Argo CD App-of-Apps and Sealed Secrets GitOps workflow. |
 
 ## Repository layout
 
@@ -42,12 +43,15 @@ docs/                     Documentation
 infra/                    OpenTofu configuration
   cloud-init/             First-boot node bootstrap
   *.tf                    Network, compute, security, variables, outputs
-manifests/                Manifests and Helm values for optional cluster add-ons
-  observability/          Grafana, Prometheus, Loki, Alloy, ServiceMonitors, Gateway
-    dashboards/           Grafana dashboard ConfigMaps
-  security/               Cluster-wide Cilium network policies
+manifests/                Cluster add-on manifests, Helm values, and Argo CD apps
+  argocd/                 Argo CD values, Gateway routes, and App-of-Apps
+  cert-manager/           cert-manager Helm values (Gateway API HTTP-01 solver)
   headlamp/               Headlamp web UI values, TLS Certificate, and HTTPRoutes
   metrics-server/         metrics API for kubectl top and HPA
+  observability/          Grafana, Prometheus, Loki, Alloy, ServiceMonitors, Gateway
+    dashboards/           Grafana dashboard ConfigMaps
+  sealed-secrets/         Sealed Secrets controller values and encrypted Secrets
+  security/               Cluster-wide Cilium network policies
 workloads/                Example application workloads
   wordpress/              WordPress and MariaDB, TLS Certificate, HTTPRoutes, and network policy
 scripts/                  Helper scripts for add-on install and pre-destroy cleanup
