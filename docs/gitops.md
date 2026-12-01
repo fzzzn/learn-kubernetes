@@ -48,8 +48,10 @@ generates a new sealing key that cannot decrypt the `SealedSecret`s in Git.
 | `0` | `observability-secrets` | Creates `monitoring` namespace and `SealedSecret`s (`kube-prometheus-stack-grafana`, `hubble-auth`) before Grafana or Gateway deploys. |
 | `1` | `kube-prometheus-stack` | Installs Prometheus Operator CRDs (`ServiceMonitor`, `PodMonitor`, `PrometheusRule`) with `ServerSideApply=true`, `RespectIgnoreDifferences=true` for webhook `caBundle`, and `admissionWebhooks.certManager.enabled: true`. |
 | `2` | `loki` | Installs single-binary Loki (`ServerSideApply=true`) and its push endpoint before Alloy starts shipping logs. |
-| `3` | `alloy`, `observability-config`, `headlamp`, `argocd-routes` | Ships logs, applies `gateway.yaml`, `servicemonitors.yaml`, and dashboards, and exposes Headlamp and Argo CD routes. |
-| `4` | `wordpress` | Deploys `workloads/wordpress/` (`SealedSecret/wordpress` at wave `-1` inside the app) after `Gateway/public` and `cert-manager` are ready. |
+| `3` | `alloy`, `observability-config`, `headlamp`, `argocd-routes`, `agent-substrate-bootstrap` | Ships logs, applies `gateway.yaml`, `servicemonitors.yaml`, and dashboards, exposes Headlamp/Argo CD routes, and installs Substrate CRDs + PKI `SealedSecret`s. |
+| `4` | `wordpress`, `agent-substrate-podcert` | Deploys `workloads/wordpress/` and `podcertificate-controller` (`PodCertificateRequest` signer). |
+| `5` | `agent-substrate` | Deploys Substrate Postgres, `ate-api-server`, `ate-idp-server`, `ate-controller`, `atenet-router`, `atenet-egress`, `atelet`, `k8s-credential-provider`, and `rustfs`. |
+| `6` | `agent-substrate-workers`, `ax` | Deploys the gVisor `WorkerPool` (`ate-workers`) and AX (`ax-postgres`, `ax-server` in `ax-system`). |
 
 Argo CD pulls from `origin/main` on GitHub. Local commits do not deploy until
 pushed (`git push origin main`). `argocd-application-controller` sets a `1536Mi`

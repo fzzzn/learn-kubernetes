@@ -1,0 +1,919 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: atenet-egress
+  namespace: ate-system
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: atenet-egress
+  namespace: ate-system
+data:
+  envoy.yaml: "# Requires Envoy 1.37 or newer: on_demand_secret and cert_mappers.sni\
+    \ do not\n# exist in earlier releases.\n# SDS refuses to start without a node\
+    \ id and cluster.\nnode:\n  id: atenet-egress\n  cluster: atenet-egress\n\nadmin:\n\
+    \  address:\n    # Loopback only. The admin API is unauthenticated and includes\n\
+    \    # /quitquitquit, /drain_listeners, /runtime_modify and /config_dump,\n  \
+    \  # so it must not be reachable on the pod IP. The ext_proc sidecar's\n    #\
+    \ drain sequence dials it on 127.0.0.1; the kubelet probes go through\n    # the\
+    \ envoy_metrics listener below.\n    socket_address: { address: 127.0.0.1, port_value:\
+    \ 15000 }\n\n# Required by the mitm_listener below. An internal listener has no\
+    \ socket,\n# so it is reachable only through a cluster with an envoy_internal_address;\n\
+    # without this extension registered, that listener silently fails to load.\nbootstrap_extensions:\n\
+    - name: envoy.bootstrap.internal_listener\n  typed_config:\n    \"@type\": type.googleapis.com/envoy.extensions.bootstrap.internal_listener.v3.InternalListener\n\
+    \nstatic_resources:\n  listeners:\n  - name: egress\n    address:\n      # ipv4_compat\
+    \ rather than a second socket: IPv4 peers arrive as\n      # ::ffff: and nothing\
+    \ here reads the peer -- identity is the cert.\n      socket_address: { address:\
+    \ \"::\", ipv4_compat: true, port_value: 443 }\n    # Limit single I/O read to\
+    \ 64 Kb to prevent overly active actors from starving other actors.\n    per_connection_buffer_limit_bytes:\
+    \ 65535\n    filter_chains:\n    # Named so ext_proc can read it back as xds.filter_chain_name.\
+    \ Must\n    # match EgressFilterChainName in\n    # cmd/atenet/internal/router/extproc/dispatch.go.\n\
+    \    - name: egress\n      transport_socket:\n        name: envoy.transport_sockets.tls\n\
+    \        typed_config:\n          \"@type\": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext\n\
+    \          require_client_certificate: true\n          common_tls_context:\n \
+    \           alpn_protocols: [\"h2\", \"http/1.1\"]\n            # Gateway server\
+    \ identity (servicedns signer), via filesystem\n            # SDS: watched_directory\
+    \ only works on SDS-delivered secrets,\n            # so an inline cert would\
+    \ never pick up kubelet's rotation.\n            tls_certificate_sds_secret_configs:\n\
+    \            - name: servicedns_serving_cert\n              sds_config:\n    \
+    \            resource_api_version: V3\n                path_config_source:\n \
+    \                 path: /etc/envoy/sds-servicedns-cert.yaml\n            # Actors\
+    \ authenticate with an actor-identity client cert.\n            # Envoy enforces\
+    \ chain, signature, and validity period here, so\n            # an unsigned or\
+    \ expired actor cert never reaches ext_proc,\n            # which reads the actor\
+    \ from its SPIFFE URI SAN. Filesystem SDS\n            # for the same reason as\
+    \ the serving cert above.\n            validation_context_sds_secret_config:\n\
+    \              name: actor_identity_validation_context\n              sds_config:\n\
+    \                resource_api_version: V3\n                path_config_source:\n\
+    \                  path: /etc/envoy/sds-actor-identity-validation.yaml\n     \
+    \ filters:\n      - name: envoy.filters.network.http_connection_manager\n    \
+    \    typed_config:\n          \"@type\": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager\n\
+    \          stat_prefix: egress_connect\n          common_http_protocol_options:\n\
+    \            # Set low idle timeout for connections, as atunnel does close tunnels\
+    \ from deleted actors.\n            idle_timeout: 30s\n          http2_protocol_options:\n\
+    \            # 100 streams per connection provides good balance between connection\
+    \ sharing and worker load.\n            max_concurrent_streams: 100\n        \
+    \    # Set windows sizes to values that balance throughput and memory usage.\n\
+    \            initial_stream_window_size: 1048576\n            initial_connection_window_size:\
+    \ 1048576\n          upgrade_configs:\n          - upgrade_type: CONNECT\n   \
+    \       # TODO(liorlieberman): Can we make this cleaner?\n          forward_client_cert_details:\
+    \ SANITIZE_SET\n          set_current_client_cert_details:\n            chain:\
+    \ true\n          # Emit the access log as soon as the CONNECT tunnel is established\n\
+    \          # (atunnel keeps the tunnel open, so the default log-on-close would\n\
+    \          # not fire during the demo).\n          access_log_options:\n     \
+    \       flush_log_on_tunnel_successfully_established: true\n          access_log:\n\
+    \          - name: envoy.access_loggers.stdout\n            typed_config:\n  \
+    \            \"@type\": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog\n\
+    \              log_format:\n                text_format_source:\n            \
+    \      inline_string: \"[egress] authority=%REQ(:AUTHORITY)% peer_san=%DOWNSTREAM_PEER_URI_SAN%\
+    \ peer_serial=%DOWNSTREAM_PEER_SERIAL% protocol=%PROTOCOL% code=%RESPONSE_CODE%\
+    \ flags=%RESPONSE_FLAGS% up_bytes=%BYTES_RECEIVED% down_bytes=%BYTES_SENT%\\n\"\
+    \n          route_config:\n            name: connect_route\n            virtual_hosts:\n\
+    \            - name: connect\n              domains: [\"*\"]\n              routes:\n\
+    \              - match: { connect_matcher: {} }\n                route:\n    \
+    \              # the tunnel is handed to the MITM\n                  # listener\
+    \ below, which terminates the tunnelled TLS and\n                  # re-originates\
+    \ it. Sending it straight to\n                  # egress_forward_proxy here would\
+    \ be a raw TCP passthrough\n                  # with no per-destination visibility\
+    \ at all.\n                  cluster: mitm_internal\n                  # Set request\
+    \ timeout to disabled (0) as CONNECT is a long-running stream.\n             \
+    \     # There will still be a stream_idle_timeout (5 minutes by default).\n  \
+    \                timeout: 0s\n                  upgrade_configs:\n           \
+    \       - upgrade_type: CONNECT\n                    connect_config: {}\n    \
+    \      http_filters:\n          # The actor's identity, carried across the CONNECT/MITM\
+    \ boundary.\n          # Envoy terminates the CONNECT, so the tunnelled request\
+    \ is a\n          # separate transaction: nothing set here as a header reaches\n\
+    \          # mitm_listener, and a header sent from inside the tunnel is a\n  \
+    \        # channel the actor controls end to end, which would let one actor\n\
+    \          # name another. Filter state is the only sound carrier, and this\n\
+    \          # value comes from the peer certificate Envoy already verified\n  \
+    \        # against the actor-identity CA above.\n          - name: envoy.filters.http.set_filter_state\n\
+    \            typed_config:\n              \"@type\": type.googleapis.com/envoy.extensions.filters.http.set_filter_state.v3.Config\n\
+    \              on_request_headers:\n              - object_key: dev.ate.actor.identity\n\
+    \                factory_key: envoy.hashable_string\n                # This will\
+    \ create connection per actor to the origin servers, preventing\n            \
+    \    # different actors from sharing the same connection to the origin.\n    \
+    \            shared_with_upstream: TRANSITIVE\n                skip_if_empty:\
+    \ true\n                format_string:\n                  text_format_source:\n\
+    \                    inline_string: \"%DOWNSTREAM_PEER_URI_SAN%\"\n          \
+    \        # Without this an absent SAN renders as \"-\", which is a\n         \
+    \         # non-empty string and fails open at whatever reads it.\n          \
+    \        omit_empty_values: true\n              # The IP:port the actor dialed,\
+    \ for the request legs to match a\n              # rule's ports against: a port\
+    \ in a request's Host is not it.\n              - object_key: dev.ate.connect.authority\n\
+    \                factory_key: envoy.hashable_string\n                # This will\
+    \ further partition connection pool per destination port, preventing\n       \
+    \         # secure connections from picking pools that use cleartext ports.\n\
+    \                shared_with_upstream: TRANSITIVE\n                skip_if_empty:\
+    \ true\n                format_string:\n                  text_format_source:\n\
+    \                    inline_string: \"%REQ(:AUTHORITY)%\"\n                  omit_empty_values:\
+    \ true\n          # The CONNECT leg. The sidecar authenticates the actor from\
+    \ its\n          # certificate (see cmd/atenet/internal/router/egress) and returns\n\
+    \          # the SNI rules in dev.ate.policy.egress and the dialed port in\n \
+    \         # dev.ate.egress. Fails closed if the router is down.\n          - name:\
+    \ envoy.filters.http.ext_proc\n            typed_config:\n              \"@type\"\
+    : type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor\n\
+    \              stat_prefix: egress_identity\n              grpc_service:\n   \
+    \             envoy_grpc:\n                  cluster_name: ext_proc_server\n \
+    \               timeout: 2s\n              failure_mode_allow: false\n       \
+    \       # Set ext_proc timeout to 5s (from default 200ms) to handle slower ext_proc\
+    \ transactions.\n              message_timeout: 5s\n              # How the ext_proc\
+    \ server tells egress from ingress. It applies\n              # opposite trust\
+    \ models to the two directions, and dispatches on\n              # this Envoy-asserted\
+    \ filter chain name so that no client can\n              # select the egress path\
+    \ by crafting a request. The value must\n              # match EgressFilterChainName\
+    \ in\n              # cmd/atenet/internal/router/extproc/dispatch.go; renaming\
+    \ the\n              # filter chain above without updating it fails closed (the\n\
+    \              # request is classified as ingress, which this --mode=egress\n\
+    \              # instance does not serve, and is refused with a 404).\n      \
+    \        request_attributes:\n              - xds.filter_chain_name\n        \
+    \      processing_mode:\n                request_header_mode: SEND\n         \
+    \       response_header_mode: SKIP\n                request_body_mode: NONE\n\
+    \                response_body_mode: NONE\n                request_trailer_mode:\
+    \ SKIP\n                response_trailer_mode: SKIP\n              # This leg\
+    \ authenticates and never rewrites; the sidecar may\n              # not touch\
+    \ routing or Envoy's own headers here.\n              mutation_rules:\n      \
+    \          disallow_system: true\n                disallow_is_error: true\n  \
+    \            # Envoy silently drops metadata from a namespace not listed\n   \
+    \           # here, and the filter state below would never be set.\n         \
+    \     metadata_options:\n                receiving_namespaces:\n             \
+    \     untyped:\n                  - dev.ate.egress\n                  - dev.ate.policy.egress\n\
+    \          - name: envoy.filters.http.dynamic_modules\n            typed_config:\n\
+    \              \"@type\": type.googleapis.com/envoy.extensions.filters.http.dynamic_modules.v3.DynamicModuleFilter\n\
+    \              dynamic_module_config:\n                name: envoy_substrate_egress_policy\n\
+    \              filter_name: envoy_substrate_egress_policy_store\n          # The\
+    \ CONNECT leg's answers, copied into filter state shared with\n          # the\
+    \ inner listener. Must stay after ext_proc.\n          - name: envoy.filters.http.set_filter_state\n\
+    \            typed_config:\n              \"@type\": type.googleapis.com/envoy.extensions.filters.http.set_filter_state.v3.Config\n\
+    \              on_request_headers:\n              # The port the actor dialed,\
+    \ under the key Envoy's dynamic\n              # forward proxy reads, so the passthrough\
+    \ chain dials the\n              # resolved SNI on that port. The address the\
+    \ actor dialed is\n              # never carried.\n              - object_key:\
+    \ envoy.upstream.dynamic_port\n                skip_if_empty: true\n         \
+    \       shared_with_upstream: ONCE\n                format_string:\n         \
+    \         text_format_source:\n                    inline_string: \"%DYNAMIC_METADATA(dev.ate.egress:dialed_port)%\"\
+    \n                  omit_empty_values: true\n              # Workaround for dynamic\
+    \ module inability to store filter state that is shared with the upstream.\n \
+    \             # TODO(yanavlasov): Remove after Envoy v1.40 is released.\n    \
+    \          - object_key: dev.ate.policy.egress.hash\n                factory_key:\
+    \ envoy.hashable_string\n                skip_if_empty: true\n               \
+    \ shared_with_upstream: ONCE\n                format_string:\n               \
+    \   text_format_source:\n                    inline_string: \"%FILTER_STATE(dev.ate.policy.egress.hash.not_shared:PLAIN)%\"\
+    \n                  omit_empty_values: true\n          - name: envoy.filters.http.router\n\
+    \            typed_config:\n              \"@type\": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router\n\
+    \n  # ---------------------------------------------------------------------\n\
+    \  # Listener B: the MITM leg. No socket of its own -- it is reachable only\n\
+    \  # through the mitm_internal cluster's envoy_internal_address, so it\n  # cannot\
+    \ be dialled from outside this pod.\n  #\n  # It exists because the CONNECT authority\
+    \ is an IP:port (atunnel takes it\n  # from SO_ORIGINAL_DST and rejects hostnames),\
+    \ so the destination\n  # hostname is visible only inside the tunnel. This leg\
+    \ terminates the\n  # tunnelled TLS with a leaf sdsmint mints for the SNI, reads\
+    \ the real\n  # Host, and re-originates.\n  #\n  # The egress-policy module (cmd/dataplane/envoy/dynamic-modules/egress-policy)\n\
+    \  # writes the chain name to dev.ate.egress.filter_chain: TLS matching an\n \
+    \ # SNI rule goes to MITM, other TLS is denied, and non-TLS goes to\n  # cleartext.\
+    \ \"denied\" matches no chain, so the connection is closed.\n  #\n  # The two\
+    \ HTTP chains are named so ext_proc can tell them apart\n  # (xds.filter_chain_name;\
+    \ the names must match\n  # cmd/atenet/internal/router/extproc/dispatch.go), and\
+    \ each runs the\n  # policy ext_proc on every request. They also carry an\n  #\
+    \ #ATE_MITM_EXTPROC_FILTER marker, with a matching\n  # #ATE_MITM_EXTPROC_CLUSTER\
+    \ in the cluster list: inert comments until\n  # ate-setup is run with\n  # --experimental-additional-egress-extproc-service,\
+    \ which replaces each\n  # with a generated block for an additional, external\
+    \ processor. The\n  # marker sits below the policy filter, so that processor sees\
+    \ only\n  # requests the policy allowed, including any headers the policy added;\
+    \ a\n  # request the policy denies never reaches it.\n  #\n  # The passthrough\
+    \ chain is a tcp_proxy, so it has no HTTP filters of its\n  # own, and it decides\
+    \ nothing: the module already matched the SNI to a\n  # tls_passthrough rule,\
+    \ and the chain relays the bytes to that name.\n  # ---------------------------------------------------------------------\n\
+    \  - name: mitm_listener\n    stat_prefix: mitm\n    internal_listener: {}\n \
+    \   # Both inspectors work by peeking at bytes the client sends first, so on\n\
+    \    # a server-speaks-first protocol -- SSH, SMTP, MySQL -- they wait for a\n\
+    \    # client that is itself waiting for the origin, and the tunnel deadlocks\n\
+    \    # until the actor's own timeout fires. Giving up quickly is the only way\n\
+    \    # out: on timeout the module is skipped, no chain matches, and the\n    #\
+    \ connection is closed. The cost is paid only by connections\n    # that send\
+    \ nothing; a client that speaks is classified immediately. One\n    # second is\
+    \ far longer than a local actor needs to emit a ClientHello,\n    # and short\
+    \ enough to stay well inside the probe timeouts.\n    listener_filters_timeout:\
+    \ 1s\n    continue_on_listener_filters_timeout: true\n    # Logs connections that\
+    \ matched no chain (NR). A \"denied\" chain is a\n    # policy denial; an empty\
+    \ one is a timeout.\n    access_log:\n    - name: envoy.access_loggers.file\n\
+    \      filter:\n        response_flag_filter:\n          flags: [\"NR\"]\n   \
+    \   typed_config:\n        \"@type\": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog\n\
+    \        path: /dev/stdout\n        log_format:\n          json_format:\n    \
+    \        leg: clienthello\n            time: \"%START_TIME%\"\n            actor:\
+    \ \"%FILTER_STATE(dev.ate.actor.identity:PLAIN)%\"\n            sni: \"%REQUESTED_SERVER_NAME%\"\
+    \n            chain: \"%FILTER_STATE(dev.ate.egress.filter_chain:PLAIN)%\"\n \
+    \           destination: \"%FILTER_STATE(dev.ate.connect.authority:PLAIN)%\"\n\
+    \            flags: \"%RESPONSE_FLAGS%\"\n            details: \"%RESPONSE_CODE_DETAILS%\"\
+    \n    listener_filters:\n    - name: envoy.filters.listener.tls_inspector\n  \
+    \    typed_config:\n        \"@type\": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector\n\
+    \    - name: envoy.filters.listener.http_inspector\n      typed_config:\n    \
+    \    \"@type\": type.googleapis.com/envoy.extensions.filters.listener.http_inspector.v3.HttpInspector\n\
+    \    - name: envoy.filters.listener.dynamic_modules\n      typed_config:\n   \
+    \     \"@type\": type.googleapis.com/envoy.extensions.filters.listener.dynamic_modules.v3.DynamicModuleListenerFilter\n\
+    \        dynamic_module_config:\n          name: envoy_substrate_egress_policy\n\
+    \        filter_name: envoy_substrate_egress_policy\n    filter_chain_matcher:\n\
+    \      matcher_tree:\n        input:\n          name: filter_state\n         \
+    \ typed_config:\n            \"@type\": type.googleapis.com/envoy.extensions.matching.common_inputs.network.v3.FilterStateInput\n\
+    \            key: dev.ate.egress.filter_chain\n        exact_match_map:\n    \
+    \      map:\n            \"mitm\":\n              action:\n                name:\
+    \ egress_tls_mitm\n                typed_config:\n                  \"@type\"\
+    : type.googleapis.com/google.protobuf.StringValue\n                  value: egress_tls_mitm\n\
+    \            \"passthrough\":\n              action:\n                name: egress_passthrough\n\
+    \                typed_config:\n                  \"@type\": type.googleapis.com/google.protobuf.StringValue\n\
+    \                  value: egress_passthrough\n            \"cleartext\":\n   \
+    \           action:\n                name: egress_cleartext\n                typed_config:\n\
+    \                  \"@type\": type.googleapis.com/google.protobuf.StringValue\n\
+    \                  value: egress_cleartext\n            \"denied\":\n        \
+    \      action:\n                name: non_existent_filter_chain\n            \
+    \    typed_config:\n                  \"@type\": type.googleapis.com/google.protobuf.StringValue\n\
+    \                  value: denied\n    filter_chains:\n    - name: egress_tls_mitm\n\
+    \      filters:\n      - name: envoy.filters.network.http_connection_manager\n\
+    \        typed_config:\n          \"@type\": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager\n\
+    \          stat_prefix: mitm_http\n          # The egress request filter returns\
+    \ the explanatory 403. Keep\n          # the HCM default disabled as a defense\
+    \ if a request ever gets\n          # past that decision.\n          upgrade_configs:\n\
+    \          - upgrade_type: websocket\n            enabled: false\n          #\
+    \ Disable stream_idle_timeout as there is already an overall timeout in the outer\
+    \ tunnel in the HCM.\n          stream_idle_timeout: 0s\n          # This is the\
+    \ leg that knows where the traffic actually went.\n          # REQUESTED_SERVER_NAME\
+    \ is the SNI the leaf was minted for and it\n          # should equal the authority,\
+    \ which is what the routes resolve\n          # and verify the origin against.\n\
+    \          access_log:\n          - name: envoy.access_loggers.file\n        \
+    \    # Every actor request lands here, so log the ones that went\n           \
+    \ # wrong, including gRPC errors sent with HTTP 200, and a sample\n          \
+    \  # of the rest. The runtime keys let an operator turn full\n            # logging\
+    \ back on at the admin port:\n            # /runtime_modify?access_log.min_status=0.\n\
+    \            filter:\n              or_filter:\n                filters:\n   \
+    \             - status_code_filter:\n                    comparison:\n       \
+    \               op: GE\n                      value: {default_value: 400, runtime_key:\
+    \ access_log.min_status}\n                - response_flag_filter: {}\n       \
+    \         - and_filter:\n                    filters:\n                    - header_filter:\n\
+    \                        header:\n                          name: content-type\n\
+    \                          string_match: {prefix: application/grpc}\n        \
+    \            - grpc_status_filter: {exclude: true, statuses: [OK]}\n         \
+    \       - runtime_filter:\n                    runtime_key: access_log.sample\n\
+    \                    percent_sampled: {numerator: 1, denominator: HUNDRED}\n \
+    \                   use_independent_randomness: true\n            typed_config:\n\
+    \              \"@type\": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog\n\
+    \              path: /dev/stdout\n              log_format:\n                json_format:\n\
+    \                  leg: mitm\n                  time: \"%START_TIME%\"\n     \
+    \             actor: \"%FILTER_STATE(dev.ate.actor.identity:PLAIN)%\"\n      \
+    \            sni: \"%REQUESTED_SERVER_NAME%\"\n                  authority: \"\
+    %REQ(:AUTHORITY)%\"\n                  method: \"%REQ(:METHOD)%\"\n          \
+    \        path: \"%PATH(NQ:ORIG_OR_PATH)%\"\n                  protocol: \"%PROTOCOL%\"\
+    \n                  status: \"%RESPONSE_CODE%\"\n                  grpc_status:\
+    \ \"%GRPC_STATUS%\"\n                  flags: \"%RESPONSE_FLAGS%\"\n         \
+    \         duration_ms: \"%DURATION%\"\n                  bytes_sent: \"%BYTES_SENT%\"\
+    \n                  bytes_rcvd: \"%BYTES_RECEIVED%\"\n                  upstream:\
+    \ \"%UPSTREAM_HOST%\"\n                  upstream_failure: \"%UPSTREAM_TRANSPORT_FAILURE_REASON%\"\
+    \n                  termination: \"%CONNECTION_TERMINATION_DETAILS%\"\n      \
+    \    route_config:\n            name: local\n            virtual_hosts:\n    \
+    \        - name: all\n              domains: [\"*\"]\n              routes:\n\
+    \              # There is no default route: the initial route lookup cannot\n\
+    \              # match before ext_proc supplies dev.ate.egress:dial. This\n  \
+    \            # lets the request filter return the unsupported-upgrade\n      \
+    \        # response before route-level upgrade rejection. Each route\n       \
+    \       # also needs the answered name (dev.ate.egress:host); without\n      \
+    \        # it the forward proxy would dial the Host's port.\n              # Native\
+    \ gRPC uses upstream ALPN to negotiate h2 and carry\n              # status in\
+    \ trailers. Other requests stay on HTTP/1.1; the\n              # content-type\
+    \ match keeps those protocol choices separate.\n              - match:\n     \
+    \             prefix: \"/\"\n                  headers:\n                  - name:\
+    \ content-type\n                    string_match:\n                      prefix:\
+    \ application/grpc\n                  dynamic_metadata:\n                  - filter:\
+    \ dev.ate.egress\n                    path: [{ key: dial }]\n                \
+    \    value: { string_match: { exact: name } }\n                  - filter: dev.ate.egress\n\
+    \                    path: [{ key: host }]\n                    value: { present_match:\
+    \ true }\n                route:\n                  cluster: egress_forward_proxy_grpc\n\
+    \                  upgrade_configs:\n                  - upgrade_type: websocket\n\
+    \                    enabled: false\n                  timeout: 0s\n         \
+    \     - match:\n                  prefix: \"/\"\n                  dynamic_metadata:\n\
+    \                  - filter: dev.ate.egress\n                    path: [{ key:\
+    \ dial }]\n                    value: { string_match: { exact: name } }\n    \
+    \              - filter: dev.ate.egress\n                    path: [{ key: host\
+    \ }]\n                    value: { present_match: true }\n                route:\n\
+    \                  cluster: egress_forward_proxy\n                  upgrade_configs:\n\
+    \                  - upgrade_type: websocket\n                    enabled: false\n\
+    \                  # The route timeout runs until the response completes, which\n\
+    \                  # for SSE or long-poll is never, so 0.\n                  timeout:\
+    \ 0s\n          http_filters:\n          # Every request on this chain is authorized\
+    \ against the actor's\n          # EgressPolicy by the same sidecar; the actor\
+    \ comes from the filter\n          # state the CONNECT leg set, never from a header.\n\
+    \          - name: envoy.filters.http.ext_proc\n            typed_config:\n  \
+    \            \"@type\": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor\n\
+    \              stat_prefix: egress_policy_mitm\n              grpc_service:\n\
+    \                envoy_grpc:\n                  cluster_name: ext_proc_server\n\
+    \                timeout: 5s\n              failure_mode_allow: false\n      \
+    \        # A cache miss in the sidecar is one ateapi round trip; 5s covers that\n\
+    \              # with room, and a slower answer is a denied request, not an allowed\
+    \ one.\n              message_timeout: 5s\n              request_attributes:\n\
+    \              - xds.filter_chain_name\n              - filter_state['dev.ate.actor.identity']\n\
+    \              - filter_state['dev.ate.connect.authority']\n              - connection.requested_server_name\n\
+    \              processing_mode:\n                request_header_mode: SEND\n \
+    \               response_header_mode: SKIP\n                request_body_mode:\
+    \ NONE\n                response_body_mode: NONE\n                request_trailer_mode:\
+    \ SKIP\n                response_trailer_mode: SKIP\n              # The sidecar\
+    \ may add headers but never touch routing: a rewritten\n              # Host would\
+    \ ask the origin for a site other than the one policed.\n              mutation_rules:\n\
+    \                disallow_system: true\n                disallow_is_error: true\n\
+    \              # The answer (dev.ate.egress:dial) picks the route. Envoy drops\n\
+    \              # metadata from a namespace not listed here, and a request\n  \
+    \            # with no dial has no route.\n              metadata_options:\n \
+    \               receiving_namespaces:\n                  untyped:\n          \
+    \        - dev.ate.egress\n          # Envoy dials a port written in the Host\
+    \ unless the name to dial\n          # comes from filter state too, so the name\
+    \ the request was\n          # decided on goes there. Must stay after ext_proc.\n\
+    \          - name: envoy.filters.http.set_filter_state\n            typed_config:\n\
+    \              \"@type\": type.googleapis.com/envoy.extensions.filters.http.set_filter_state.v3.Config\n\
+    \              on_request_headers:\n              - object_key: envoy.upstream.dynamic_host\n\
+    \                skip_if_empty: true\n                format_string:\n       \
+    \           text_format_source:\n                    inline_string: \"%DYNAMIC_METADATA(dev.ate.egress:host)%\"\
+    \n                  omit_empty_values: true\n          #ATE_MITM_EXTPROC_FILTER\
+    \ -- see the mitm_listener comment above.\n          # Resolves the route's name\
+    \ before the cluster dials it.\n          # allow_dynamic_host_from_filter_state\
+    \ makes it resolve\n          # envoy.upstream.dynamic_host on the port the actor\
+    \ dialed, the\n          # entry the cluster dials; without it, it resolves the\
+    \ Host as\n          # sent, and every port or spelling an actor puts there takes\
+    \ a\n          # slot in the DNS cache all actors share.\n          - name: envoy.filters.http.dynamic_forward_proxy\n\
+    \            typed_config:\n              \"@type\": type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig\n\
+    \              allow_dynamic_host_from_filter_state: true\n              dns_cache_config:\n\
+    \                name: egress_dns_cache\n                # V4_ONLY resolves nothing\
+    \ on an IPv6-only cluster. ALL\n                # returns both families and enables\
+    \ Happy Eyeballs, so\n                # neither family is stranded.\n        \
+    \        dns_lookup_family: ALL\n          - name: envoy.filters.http.router\n\
+    \            typed_config:\n              \"@type\": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router\n\
+    \      # REQUIRED. Without it an sdsmint outage does not fail a\n      # first-contact\
+    \ handshake, it pauses it forever.\n      transport_socket_connect_timeout: 5s\n\
+    \      transport_socket:\n        name: envoy.transport_sockets.tls\n        typed_config:\n\
+    \          \"@type\": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext\n\
+    \          common_tls_context:\n            alpn_protocols: [\"h2\", \"http/1.1\"\
+    ]\n            custom_tls_certificate_selector:\n              name: on-demand\n\
+    \              typed_config:\n                \"@type\": type.googleapis.com/envoy.extensions.transport_sockets.tls.cert_selectors.on_demand_secret.v3.Config\n\
+    \                config_source:\n                  api_config_source:\n      \
+    \              api_type: DELTA_GRPC\n                    transport_api_version:\
+    \ V3\n                    grpc_services:\n                    - envoy_grpc:\n\
+    \                        cluster_name: sds_mint\n                certificate_mapper:\n\
+    \                  name: sni\n                  typed_config:\n              \
+    \      \"@type\": type.googleapis.com/envoy.extensions.transport_sockets.tls.cert_mappers.sni.v3.SNI\n\
+    \                    # Reached only by a client that sent no SNI, i.e. one\n \
+    \                   # dialing by IP. It gets a leaf for this name, which\n   \
+    \                 # resolves nowhere and so matches no destination it\n      \
+    \              # could have meant -- and since the client prints the\n       \
+    \             # name in its verification error, the name says why.\n         \
+    \           default_value: \"sni-required.egress.ate.invalid\"  # default_value\
+    \ is required.\n          # A resumed session skips certificate selection entirely,\
+    \ which\n          # would hand a client a secret minted for a different name.\n\
+    \          disable_stateless_session_resumption: true\n          disable_stateful_session_resumption:\
+    \ true\n\n    # The cleartext chain. Nothing to terminate and nothing to mint:\
+    \ the\n    # Host header is already in the clear, so this leg reads the\n    #\
+    \ destination directly rather than from a certificate it issued.\n    # Non-HTTP\
+    \ streams fail in the codec.\n    - name: egress_cleartext\n      filters:\n \
+    \     - name: envoy.filters.network.http_connection_manager\n        typed_config:\n\
+    \          \"@type\": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager\n\
+    \          stat_prefix: mitm_cleartext\n          # http_inspector steers HTTP/1.0\
+    \ here; without this the codec\n          # answers it 426 before any filter runs.\n\
+    \          http_protocol_options:\n            accept_http_10: true\n        \
+    \  # The egress request filter returns the explanatory 403. Keep\n          #\
+    \ the HCM default disabled as a defense if a request ever gets\n          # past\
+    \ that decision.\n          upgrade_configs:\n          - upgrade_type: websocket\n\
+    \            enabled: false\n          stream_idle_timeout: 0s\n          access_log:\n\
+    \          - name: envoy.access_loggers.file\n            # Every actor request\
+    \ lands here, so log the ones that went\n            # wrong, including gRPC errors\
+    \ sent with HTTP 200, and a sample\n            # of the rest. The runtime keys\
+    \ let an operator turn full\n            # logging back on at the admin port:\n\
+    \            # /runtime_modify?access_log.min_status=0.\n            filter:\n\
+    \              or_filter:\n                filters:\n                - status_code_filter:\n\
+    \                    comparison:\n                      op: GE\n             \
+    \         value: {default_value: 400, runtime_key: access_log.min_status}\n  \
+    \              - response_flag_filter: {}\n                - and_filter:\n   \
+    \                 filters:\n                    - header_filter:\n           \
+    \             header:\n                          name: content-type\n        \
+    \                  string_match: {prefix: application/grpc}\n                \
+    \    - grpc_status_filter: {exclude: true, statuses: [OK]}\n                -\
+    \ runtime_filter:\n                    runtime_key: access_log.sample\n      \
+    \              percent_sampled: {numerator: 1, denominator: HUNDRED}\n       \
+    \             use_independent_randomness: true\n            typed_config:\n  \
+    \            \"@type\": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog\n\
+    \              path: /dev/stdout\n              log_format:\n                json_format:\n\
+    \                  leg: cleartext\n                  time: \"%START_TIME%\"\n\
+    \                  actor: \"%FILTER_STATE(dev.ate.actor.identity:PLAIN)%\"\n \
+    \                 authority: \"%REQ(:AUTHORITY)%\"\n                  method:\
+    \ \"%REQ(:METHOD)%\"\n                  path: \"%PATH(NQ:ORIG_OR_PATH)%\"\n  \
+    \                protocol: \"%PROTOCOL%\"\n                  status: \"%RESPONSE_CODE%\"\
+    \n                  grpc_status: \"%GRPC_STATUS%\"\n                  flags: \"\
+    %RESPONSE_FLAGS%\"\n                  duration_ms: \"%DURATION%\"\n          \
+    \        bytes_sent: \"%BYTES_SENT%\"\n                  bytes_rcvd: \"%BYTES_RECEIVED%\"\
+    \n                  upstream: \"%UPSTREAM_HOST%\"\n                  upstream_failure:\
+    \ \"%UPSTREAM_TRANSPORT_FAILURE_REASON%\"\n                  termination: \"%CONNECTION_TERMINATION_DETAILS%\"\
+    \n          route_config:\n            name: cleartext\n            virtual_hosts:\n\
+    \            - name: all\n              domains: [\"*\"]\n              # Only\
+    \ the dial the sidecar answers with has a route, and\n              # there is\
+    \ no default: a request it did not answer for has\n              # no route. The\
+    \ route also needs the answered name\n              # (dev.ate.egress:host); without\
+    \ it the forward proxy would\n              # dial the Host's port.\n        \
+    \      routes:\n              - match:\n                  prefix: \"/\"\n    \
+    \              dynamic_metadata:\n                  - filter: dev.ate.egress\n\
+    \                    path: [{ key: dial }]\n                    value: { string_match:\
+    \ { exact: name } }\n                  - filter: dev.ate.egress\n            \
+    \        path: [{ key: host }]\n                    value: { present_match: true\
+    \ }\n                route:\n                  cluster: egress_forward_proxy_cleartext\n\
+    \                  upgrade_configs:\n                  - upgrade_type: websocket\n\
+    \                    enabled: false\n                  timeout: 0s\n         \
+    \ http_filters:\n          # Every request on this chain is authorized against\
+    \ the actor's\n          # EgressPolicy by the same sidecar; the actor comes from\
+    \ the filter\n          # state the CONNECT leg set, never from a header.\n  \
+    \        - name: envoy.filters.http.ext_proc\n            typed_config:\n    \
+    \          \"@type\": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor\n\
+    \              stat_prefix: egress_policy_cleartext\n              grpc_service:\n\
+    \                envoy_grpc:\n                  cluster_name: ext_proc_server\n\
+    \                timeout: 5s\n              failure_mode_allow: false\n      \
+    \        # A cache miss in the sidecar is one ateapi round trip; 5s covers that\n\
+    \              # with room, and a slower answer is a denied request, not an allowed\
+    \ one.\n              message_timeout: 5s\n              request_attributes:\n\
+    \              - xds.filter_chain_name\n              - filter_state['dev.ate.actor.identity']\n\
+    \              - filter_state['dev.ate.connect.authority']\n              - connection.requested_server_name\n\
+    \              processing_mode:\n                request_header_mode: SEND\n \
+    \               response_header_mode: SKIP\n                request_body_mode:\
+    \ NONE\n                response_body_mode: NONE\n                request_trailer_mode:\
+    \ SKIP\n                response_trailer_mode: SKIP\n              # The sidecar\
+    \ may add headers but never touch routing: a rewritten\n              # Host would\
+    \ ask the origin for a site other than the one policed.\n              mutation_rules:\n\
+    \                disallow_system: true\n                disallow_is_error: true\n\
+    \              # The answer (dev.ate.egress:dial) picks the route. Envoy drops\n\
+    \              # metadata from a namespace not listed here, and a request\n  \
+    \            # with no dial has no route.\n              metadata_options:\n \
+    \               receiving_namespaces:\n                  untyped:\n          \
+    \        - dev.ate.egress\n          # Envoy dials a port written in the Host\
+    \ unless the name to dial\n          # comes from filter state too, so the name\
+    \ the request was\n          # decided on goes there. Must stay after ext_proc.\n\
+    \          - name: envoy.filters.http.set_filter_state\n            typed_config:\n\
+    \              \"@type\": type.googleapis.com/envoy.extensions.filters.http.set_filter_state.v3.Config\n\
+    \              on_request_headers:\n              - object_key: envoy.upstream.dynamic_host\n\
+    \                skip_if_empty: true\n                format_string:\n       \
+    \           text_format_source:\n                    inline_string: \"%DYNAMIC_METADATA(dev.ate.egress:host)%\"\
+    \n                  omit_empty_values: true\n          #ATE_MITM_EXTPROC_FILTER\
+    \ -- Don't modify this line.\n          # Resolves the route's name before the\
+    \ cluster dials it.\n          # allow_dynamic_host_from_filter_state makes it\
+    \ resolve\n          # envoy.upstream.dynamic_host on the port the actor dialed,\
+    \ the\n          # entry the cluster dials; without it, it resolves the Host as\n\
+    \          # sent, and every port or spelling an actor puts there takes a\n  \
+    \        # slot in the DNS cache all actors share.\n          - name: envoy.filters.http.dynamic_forward_proxy\n\
+    \            typed_config:\n              \"@type\": type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig\n\
+    \              allow_dynamic_host_from_filter_state: true\n              dns_cache_config:\n\
+    \                name: egress_dns_cache\n                dns_lookup_family: ALL\n\
+    \          - name: envoy.filters.http.router\n            typed_config:\n    \
+    \          \"@type\": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router\n\
+    \n    # The passthrough chain, selected by the module's \"passthrough\" verdict.\n\
+    \    # The gateway resolves the SNI itself and relays the bytes to it unread,\n\
+    \    # on the port the actor dialed. The address the actor dialed plays no\n \
+    \   # part: an SNI only authorizes a dial to the name it claims\n    # (docs/network-egress.md).\n\
+    \    - name: egress_passthrough\n      filters:\n      - name: envoy.filters.network.sni_dynamic_forward_proxy\n\
+    \        typed_config:\n          \"@type\": type.googleapis.com/envoy.extensions.filters.network.sni_dynamic_forward_proxy.v3.FilterConfig\n\
+    \          dns_cache_config:\n            name: egress_dns_cache\n           \
+    \ dns_lookup_family: ALL\n          # Fallback when envoy.upstream.dynamic_port\
+    \ is absent; the CONNECT\n          # leg always sets it.\n          port_value:\
+    \ 443\n      - name: envoy.filters.network.tcp_proxy\n        typed_config:\n\
+    \          \"@type\": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy\n\
+    \          stat_prefix: passthrough\n          cluster: egress_forward_proxy_passthrough\n\
+    \          access_log:\n          - name: envoy.access_loggers.file\n        \
+    \    typed_config:\n              \"@type\": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog\n\
+    \              path: /dev/stdout\n              log_format:\n                json_format:\n\
+    \                  leg: passthrough\n                  time: \"%START_TIME%\"\n\
+    \                  actor: \"%FILTER_STATE(dev.ate.actor.identity:PLAIN)%\"\n \
+    \                 # The name the rule matched and the gateway dialed.\n      \
+    \            sni: \"%REQUESTED_SERVER_NAME%\"\n                  # What the actor\
+    \ dialed; upstream is where the connection went.\n                  dialed: \"\
+    %FILTER_STATE(dev.ate.connect.authority:PLAIN)%\"\n                  flags: \"\
+    %RESPONSE_FLAGS%\"\n                  duration_ms: \"%DURATION%\"\n          \
+    \        bytes_sent: \"%BYTES_SENT%\"\n                  bytes_rcvd: \"%BYTES_RECEIVED%\"\
+    \n                  upstream: \"%UPSTREAM_HOST%\"\n                  upstream_failure:\
+    \ \"%UPSTREAM_TRANSPORT_FAILURE_REASON%\"\n                  termination: \"%CONNECTION_TERMINATION_DETAILS%\"\
+    \n\n  # The only pod-IP-reachable view of the admin API: proxies GET /ready\n\
+    \  # (the kubelet probes below) and GET /stats/prometheus to the\n  # loopback-only\
+    \ admin listener and 404s everything else. ipv4_compat\n  # because the kubelet\
+    \ dials the pod IP, which is IPv4 on an IPv4\n  # cluster. The stat prefixes contain\
+    \ \"admin\" so envoyDrainer excludes\n  # probe connections from the downstream\
+    \ count it waits on.\n  - name: envoy_metrics\n    stat_prefix: admin_metrics\n\
+    \    address:\n      socket_address: { address: \"::\", ipv4_compat: true, port_value:\
+    \ 15090 }\n    filter_chains:\n    - filters:\n      - name: envoy.filters.network.http_connection_manager\n\
+    \        typed_config:\n          \"@type\": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager\n\
+    \          stat_prefix: admin_metrics\n          route_config:\n            name:\
+    \ envoy_metrics\n            virtual_hosts:\n            - name: envoy_metrics\n\
+    \              domains: [\"*\"]\n              routes:\n              - match:\n\
+    \                  path: /ready\n                  headers:\n                \
+    \  - name: \":method\"\n                    string_match: { exact: GET }\n   \
+    \             route: { cluster: envoy_admin }\n              - match:\n      \
+    \            path: /stats/prometheus\n                  headers:\n           \
+    \       - name: \":method\"\n                    string_match: { exact: GET }\n\
+    \                route: { cluster: envoy_admin }\n          http_filters:\n  \
+    \        - name: envoy.filters.http.router\n            typed_config:\n      \
+    \        \"@type\": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router\n\
+    \n  clusters:\n  - name: envoy_admin\n    connect_timeout: 0.25s\n    type: STATIC\n\
+    \    load_assignment:\n      cluster_name: envoy_admin\n      endpoints:\n   \
+    \   - lb_endpoints:\n        - endpoint:\n            address:\n             \
+    \ socket_address: { address: 127.0.0.1, port_value: 15000 }\n  # The only way\
+    \ into mitm_listener. An internal address, not a socket, so\n  # the MITM leg\
+    \ has no listening port anywhere in the pod's netns.\n  - name: mitm_internal\n\
+    \    # Create one pool per unique tuple, containing the following filter state\
+    \ objects:\n    # actor ID from \"dev.ate.actor.identity\"\n    # CONNECT authority\
+    \ from \"dev.ate.connect.authority\"\n    # Egress policy hash from \"dev.ate.policy.egress.hash\"\
+    \n    # TODO(yanavlasov): use just the port from CONNECT authority to minimize\
+    \ number of pools.\n    # Pools are created using hashes of filter state, which\
+    \ includes filter state objects that use\n    # envoy.hashable_string factory.\n\
+    \    connect_timeout: 1s\n    # Envoy always opens a new pool's first connection.\n\
+    \    # Past the limit, a second tunnel in the same pool waits for one to close.\n\
+    \    circuit_breakers:\n      thresholds:\n      - priority: DEFAULT\n       \
+    \ max_connections: 1048400\n        max_requests: 1048400\n        max_pending_requests:\
+    \ 1048400\n    typed_extension_protocol_options:\n      envoy.extensions.upstreams.tcp.v3.TcpProtocolOptions:\n\
+    \        \"@type\": type.googleapis.com/envoy.extensions.upstreams.tcp.v3.TcpProtocolOptions\n\
+    \        # Closes a connection no tunnel holds. The timer runs only while no\n\
+    \        # tunnel holds the connection, so a quiet tunnel is never cut by it.\n\
+    \        idle_timeout: 30s\n    # Copies every filter state object shared with\
+    \ the upstream onto the\n    # internal listener's downstream connection: dev.ate.actor.identity,\n\
+    \    # dev.ate.connect.authority, dev.ate.policy.egress.hash, and\n    # envoy.upstream.dynamic_port,\
+    \ all set on the CONNECT leg above.\n    #\n    # Without this none of them reaches\
+    \ mitm_listener, and nothing reports it:\n    # the request proxies and every\
+    \ read resolves to the zero value, which\n    # looks exactly like the filters\
+    \ above not running. The wrapped socket\n    # is required and is raw_buffer because\
+    \ there is no TLS on this hop --\n    # the tunnelled TLS is terminated on mitm_listener.\n\
+    \    transport_socket:\n      name: envoy.transport_sockets.internal_upstream\n\
+    \      typed_config:\n        \"@type\": type.googleapis.com/envoy.extensions.transport_sockets.internal_upstream.v3.InternalUpstreamTransport\n\
+    \        transport_socket:\n          name: envoy.transport_sockets.raw_buffer\n\
+    \          typed_config:\n            \"@type\": type.googleapis.com/envoy.extensions.transport_sockets.raw_buffer.v3.RawBuffer\n\
+    \    load_assignment:\n      cluster_name: mitm_internal\n      endpoints:\n \
+    \     - lb_endpoints:\n        - endpoint:\n            address:\n           \
+    \   envoy_internal_address:\n                server_listener_name: mitm_listener\n\
+    \n  - name: sds_mint\n    type: STATIC\n    connect_timeout: 1s\n    # One HTTP/2\
+    \ connection carrying one DELTA_GRPC stream per name in\n    # flight. max_requests\
+    \ is the one that matters, and it is subtler than\n    # a burst limit: Envoy\
+    \ does not close the stream once the secret\n    # arrives, it holds it open for\
+    \ as long as the secret is live. So this\n    # is not \"concurrent mints\", it\
+    \ is a hard cap on the size of the live\n    # secret set. Past the cap Envoy\
+    \ is refused a mint rather than queued\n    # for one, which surfaces as a handshake\
+    \ failure and looks exactly like\n    # the allowlist denying the name -- silently,\
+    \ at a threshold nothing\n    # else in this file mentions. 32768 is deliberately\
+    \ ~3x the\n    # 10,000-name target rather than equal to it: memory should bind\
+    \ first,\n    # and a limit that trips before it would replace a diagnosable overload\n\
+    \    # with a mystery. Raise it when you raise the target.\n    circuit_breakers:\n\
+    \      thresholds:\n      - priority: DEFAULT\n        max_connections: 128\n\
+    \        max_pending_requests: 32768\n        max_requests: 32768\n        max_retries:\
+    \ 8\n    typed_extension_protocol_options:\n      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:\n\
+    \        \"@type\": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions\n\
+    \        explicit_http_config:\n          http2_protocol_options: {}\n    load_assignment:\n\
+    \      cluster_name: sds_mint\n      endpoints:\n      - lb_endpoints:\n     \
+    \   - endpoint:\n            address:\n              pipe: {path: /var/run/sdsmint/sdsmint.sock}\n\
+    \  # ext_proc gRPC server = the atenet router, co-located in this pod as a\n \
+    \ # sidecar and called over localhost (same topology the ingress gateway uses\n\
+    \  # for its dataplane + ext_proc).\n  - name: ext_proc_server\n    type: STATIC\n\
+    \    lb_policy: ROUND_ROBIN\n    connect_timeout: 1s\n    typed_extension_protocol_options:\n\
+    \      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:\n        \"@type\"\
+    : type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions\n\
+    \        explicit_http_config:\n          http2_protocol_options: {}\n    load_assignment:\n\
+    \      cluster_name: ext_proc_server\n      endpoints:\n      - lb_endpoints:\n\
+    \        - endpoint:\n            address:\n              socket_address:\n  \
+    \              address: 127.0.0.1\n                port_value: 50051\n  # The\
+    \ MITM leg's forward proxy. It dials the name the sidecar answered for\n  # the\
+    \ decrypted request, not the CONNECT authority, on the port the actor\n  # dialed.\n\
+    \  - name: egress_forward_proxy\n    lb_policy: CLUSTER_PROVIDED\n    connect_timeout:\
+    \ 5s\n    # Fits 1000 destinations x 32 worker threads x 2 requests at once per\n\
+    \    # destination per thread = 64000 connections.\n    circuit_breakers:\n  \
+    \    thresholds:\n      - priority: DEFAULT\n        max_connections: 65536\n\
+    \        max_pending_requests: 65536\n        max_requests: 65536\n    cluster_type:\n\
+    \      name: envoy.clusters.dynamic_forward_proxy\n      typed_config:\n     \
+    \   \"@type\": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig\n\
+    \        dns_cache_config:\n          name: egress_dns_cache\n          dns_lookup_family:\
+    \ ALL\n    # The MITM must not weaken upstream authentication. Envoy decrypted\
+    \ the\n    # actor's TLS with a leaf of its own; it still sends the real SNI here\n\
+    \    # and still validates the real origin's certificate against the public\n\
+    \    # roots. Without this the re-originated request would leave the pod in\n\
+    \    # plaintext.\n    #\n    # Spelled through typed_extension_protocol_options\
+    \ because the\n    # cluster-level upstream_http_protocol_options field is deprecated.\n\
+    \    typed_extension_protocol_options:\n      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:\n\
+    \        \"@type\": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions\n\
+    \        upstream_http_protocol_options:\n          auto_sni: true\n         \
+    \ auto_san_validation: true\n        auto_config:\n          http_protocol_options:\
+    \ {}\n          http2_protocol_options:\n            # Avoid hotspotting origins\
+    \ by piling all requests into one connection.\n            max_concurrent_streams:\
+    \ 100\n            # Prevent origin servers from overwhelming egress gateway if\
+    \ actor is slow.\n            initial_stream_window_size: 1048576\n          \
+    \  initial_connection_window_size: 1048576\n    transport_socket:\n      name:\
+    \ envoy.transport_sockets.tls\n      typed_config:\n        \"@type\": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext\n\
+    \        common_tls_context:\n          validation_context:\n            trusted_ca:\n\
+    \              filename: /etc/ssl/certs/ca-certificates.crt\n\n  - name: egress_forward_proxy_grpc\n\
+    \    lb_policy: CLUSTER_PROVIDED\n    connect_timeout: 5s\n    cluster_type:\n\
+    \      name: envoy.clusters.dynamic_forward_proxy\n      typed_config:\n     \
+    \   \"@type\": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig\n\
+    \        dns_cache_config:\n          name: egress_dns_cache\n          dns_lookup_family:\
+    \ ALL\n    typed_extension_protocol_options:\n      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:\n\
+    \        \"@type\": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions\n\
+    \        upstream_http_protocol_options:\n          auto_sni: true\n         \
+    \ auto_san_validation: true\n        auto_config:\n          http_protocol_options:\
+    \ {}\n          http2_protocol_options: {}\n    transport_socket:\n      name:\
+    \ envoy.transport_sockets.tls\n      typed_config:\n        \"@type\": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext\n\
+    \        common_tls_context:\n          validation_context:\n            trusted_ca:\n\
+    \              filename: /etc/ssl/certs/ca-certificates.crt\n\n  # The cleartext\
+    \ chain's upstream. Identical to egress_forward_proxy but\n  # without the TLS\
+    \ transport socket: the actor sent plaintext and this\n  # gateway does not upgrade\
+    \ it. Re-originating over TLS here would mean\n  # answering a request the actor\
+    \ made in the clear with a connection it\n  # never asked for and cannot see the\
+    \ peer of.\n  #\n  # It shares egress_dns_cache with egress_forward_proxy -- same\
+    \ name, same\n  # config, so both legs resolve through one cache.\n  - name: egress_forward_proxy_cleartext\n\
+    \    lb_policy: CLUSTER_PROVIDED\n    connect_timeout: 5s\n    # Sized like egress_forward_proxy,\
+    \ for the same reason.\n    circuit_breakers:\n      thresholds:\n      - priority:\
+    \ DEFAULT\n        max_connections: 65536\n        max_pending_requests: 65536\n\
+    \        max_requests: 65536\n    cluster_type:\n      name: envoy.clusters.dynamic_forward_proxy\n\
+    \      typed_config:\n        \"@type\": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig\n\
+    \        dns_cache_config:\n          name: egress_dns_cache\n          dns_lookup_family:\
+    \ ALL\n        # Envoy refuses to build a dynamic forward proxy cluster without\n\
+    \        # auto_sni and auto_san_validation unless this is set, because for\n\
+    \        # the usual TLS case resolving the host from a header and then not\n\
+    \        # validating against it is a real hole. There is no upstream TLS on\n\
+    \        # this cluster, so there is no SNI to send and no SAN to check --\n \
+    \       # the two settings it is asking for would be no-ops. Setting this\n  \
+    \      # on egress_forward_proxy, which does re-originate TLS, would be\n    \
+    \    # the hole it is named after.\n        allow_insecure_cluster_options: true\n\
+    \    typed_extension_protocol_options:\n      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:\n\
+    \        \"@type\": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions\n\
+    \        use_downstream_protocol_config:\n          http_protocol_options: {}\n\
+    \          http2_protocol_options: {}\n\n  # The passthrough chain's upstream:\
+    \ the MITM leg's forward proxy on the\n  # same DNS cache, with no transport socket\
+    \ (the bytes are the actor's own\n  # TLS) and no HTTP options. Only egress_passthrough\
+    \ may dial it; nothing\n  # else authorizes a raw dial by name.\n  - name: egress_forward_proxy_passthrough\n\
+    \    lb_policy: CLUSTER_PROVIDED\n    connect_timeout: 5s\n    cluster_type:\n\
+    \      name: envoy.clusters.dynamic_forward_proxy\n      typed_config:\n     \
+    \   \"@type\": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig\n\
+    \        dns_cache_config:\n          name: egress_dns_cache\n          dns_lookup_family:\
+    \ ALL\n\n  #ATE_MITM_EXTPROC_CLUSTER -- Don't modify this line.\n"
+  sds-servicedns-cert.yaml: "resources:\n- \"@type\": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret\n\
+    \  name: servicedns_serving_cert\n  tls_certificate:\n    certificate_chain: {\
+    \ filename: /run/servicedns.podcert.ate.dev/credential-bundle.pem }\n    private_key:\
+    \ { filename: /run/servicedns.podcert.ate.dev/credential-bundle.pem }\n    watched_directory:\
+    \ { path: /run/servicedns.podcert.ate.dev }\n"
+  sds-actor-identity-validation.yaml: "resources:\n- \"@type\": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret\n\
+    \  name: actor_identity_validation_context\n  validation_context:\n    trusted_ca:\
+    \ { filename: /run/actor-id-ca-certs/ca.crt }\n    watched_directory: { path:\
+    \ /run/actor-id-ca-certs }\n"
+  sds-podidentity-cert.yaml: "resources:\n- \"@type\": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret\n\
+    \  name: podidentity_client_cert\n  tls_certificate:\n    certificate_chain: {\
+    \ filename: /run/podidentity.podcert.ate.dev/credential-bundle.pem }\n    private_key:\
+    \ { filename: /run/podidentity.podcert.ate.dev/credential-bundle.pem }\n    watched_directory:\
+    \ { path: /run/podidentity.podcert.ate.dev }\n"
+  sds-servicedns-validation.yaml: "resources:\n- \"@type\": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret\n\
+    \  name: servicedns_validation_context\n  validation_context:\n    trusted_ca:\
+    \ { filename: /run/servicedns.podcert.ate.dev/trust-bundle.pem }\n    watched_directory:\
+    \ { path: /run/servicedns.podcert.ate.dev }\n"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: atenet-egress
+  namespace: ate-system
+  labels:
+    app: atenet-egress
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: atenet-egress
+  template:
+    metadata:
+      labels:
+        app: atenet-egress
+    spec:
+      serviceAccountName: atenet-egress
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        fsGroup: 65532
+        sysctls:
+        - name: net.ipv4.ip_unprivileged_port_start
+          value: '0'
+      terminationGracePeriodSeconds: 60
+      initContainers:
+      - name: sdsmint
+        image: ghcr.io/agent-substrate/substrate/atenet:v1.0.0@sha256:04f7d93dc3fb3deda688137077226c12ce2da41cd4753adff708e3737dc59e20
+        restartPolicy: Always
+        args:
+        - sdsmint
+        - --uds-path=/var/run/sdsmint/sdsmint.sock
+        - --ca-pool-path=/run/ca-state/mitm-pool.json
+        - --leaf-cert-ttl=15m
+        - --log-level=info
+        env:
+        - name: GOMEMLIMIT
+          value: 640MiB
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            memory: 768Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: sdsmint-sock
+          mountPath: /var/run/sdsmint
+        - name: ca-state
+          mountPath: /run/ca-state
+          readOnly: true
+      containers:
+      - name: envoy
+        image: ghcr.io/agent-substrate/substrate/envoy-dataplane:v1.0.0@sha256:fc8e4c3ee9060a01153e4d4af571f3db294e60d536422e8a8c2996fa4a72bf8b
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          runAsNonRoot: true
+          runAsUser: 65532
+        args:
+        - -c
+        - /etc/envoy/envoy.yaml
+        - --service-node
+        - atenet-egress
+        - --service-cluster
+        - atenet-egress
+        lifecycle:
+          preStop:
+            exec:
+              command:
+              - sh
+              - -c
+              - while [ ! -f /var/run/atenet/drain-complete ]; do sleep 0.5; done
+        ports:
+        - name: https
+          containerPort: 443
+        - name: envoy-metrics
+          containerPort: 15090
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: envoy-metrics
+          periodSeconds: 10
+        startupProbe:
+          failureThreshold: 60
+          httpGet:
+            path: /ready
+            port: envoy-metrics
+          periodSeconds: 1
+        volumeMounts:
+        - name: config
+          mountPath: /etc/envoy
+          readOnly: true
+        - name: servicedns
+          mountPath: /run/servicedns.podcert.ate.dev
+          readOnly: true
+        - name: podidentity
+          mountPath: /run/podidentity.podcert.ate.dev
+          readOnly: true
+        - name: actor-id-ca-certs
+          mountPath: /run/actor-id-ca-certs
+          readOnly: true
+        - name: drain-signal
+          mountPath: /var/run/atenet
+          readOnly: true
+        - name: sdsmint-sock
+          mountPath: /var/run/sdsmint
+        livenessProbe:
+          httpGet:
+            path: /ready
+            port: envoy-metrics
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          failureThreshold: 6
+      - name: ext-proc
+        image: ghcr.io/agent-substrate/substrate/atenet:v1.0.0@sha256:04f7d93dc3fb3deda688137077226c12ce2da41cd4753adff708e3737dc59e20
+        args:
+        - router
+        - --mode=egress
+        - --namespace=ate-system
+        - --port-extproc=50051
+        - --extproc-address=127.0.0.1
+        - --ateapi-address=dns:///api.ate-system.svc:443
+        - --ateapi-ca-file=/run/servicedns.podcert.ate.dev/trust-bundle.pem
+        - --ateapi-client-cert=/run/podidentity.podcert.ate.dev/credential-bundle.pem
+        - --actor-identity-ca-file=/run/actor-id-ca-certs/ca.crt
+        - --otlp-collector-address=
+        - --envoy-admin-address=127.0.0.1:15000
+        - --credential-provider-name=k8s.io
+        - --credential-provider-address=k8s-credential-provider.ate-system.svc.cluster.local:50051
+        - --credential-provider-server-name=k8s-credential-provider.ate-system.svc
+        - --credential-provider-ca-file=/run/servicedns.podcert.ate.dev/trust-bundle.pem
+        - --credential-provider-client-cert=/run/podidentity.podcert.ate.dev/credential-bundle.pem
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        env:
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: POD_UID
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.uid
+        - name: OTEL_RESOURCE_ATTRIBUTES
+          value: k8s.namespace.name=$(POD_NAMESPACE),k8s.pod.name=$(POD_NAME),k8s.pod.uid=$(POD_UID),service.instance.id=$(POD_UID)
+        envFrom:
+        - configMapRef:
+            name: ate-otel-config
+        ports:
+        - name: extproc
+          containerPort: 50051
+        - name: metrics
+          containerPort: 9090
+        - name: health
+          containerPort: 9091
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: health
+          initialDelaySeconds: 5
+          periodSeconds: 2
+          failureThreshold: 3
+        volumeMounts:
+        - name: servicedns
+          mountPath: /run/servicedns.podcert.ate.dev
+          readOnly: true
+        - name: podidentity
+          mountPath: /run/podidentity.podcert.ate.dev
+          readOnly: true
+        - name: actor-id-ca-certs
+          mountPath: /run/actor-id-ca-certs
+          readOnly: true
+        - name: drain-signal
+          mountPath: /var/run/atenet
+      volumes:
+      - name: config
+        configMap:
+          name: atenet-egress
+      - name: drain-signal
+        emptyDir: {}
+      - name: sdsmint-sock
+        emptyDir: {}
+      - name: servicedns
+        projected:
+          sources:
+          - podCertificate:
+              signerName: servicedns.podcert.ate.dev/identity
+              keyType: ECDSAP256
+              credentialBundlePath: credential-bundle.pem
+          - clusterTrustBundle:
+              signerName: servicedns.podcert.ate.dev/identity
+              labelSelector:
+                matchLabels:
+                  podcert.ate.dev/canarying: live
+              path: trust-bundle.pem
+      - name: podidentity
+        projected:
+          sources:
+          - podCertificate:
+              signerName: podidentity.podcert.ate.dev/identity
+              keyType: ECDSAP256
+              credentialBundlePath: credential-bundle.pem
+          - clusterTrustBundle:
+              signerName: podidentity.podcert.ate.dev/identity
+              labelSelector:
+                matchLabels:
+                  podcert.ate.dev/canarying: live
+              path: trust-bundle.pem
+      - name: actor-id-ca-certs
+        secret:
+          secretName: actor-id-ca-certs
+      - name: ca-state
+        projected:
+          sources:
+          - secret:
+              name: egress-mitm-ca-pool
+              items:
+              - key: pool
+                path: mitm-pool.json
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: atenet-egress
+  namespace: ate-system
+spec:
+  type: ClusterIP
+  ipFamilyPolicy: PreferDualStack
+  selector:
+    app: atenet-egress
+  ports:
+  - name: https
+    port: 443
+    targetPort: https
+    protocol: TCP

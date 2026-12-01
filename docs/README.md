@@ -16,6 +16,7 @@
 | [wordpress.md](wordpress.md) | Deploy WordPress and MariaDB, expose the site over HTTPS, and upgrade it. |
 | [headlamp.md](headlamp.md) | Install Headlamp web UI on the cluster and expose it through the shared Gateway. |
 | [gitops.md](gitops.md) | Manage add-ons and workloads with Argo CD App-of-Apps and Sealed Secrets. |
+| [ax.md](ax.md) | Run sandboxed AI agents with Agent Substrate and Google AX from your laptop. |
 
 ## Suggested reading order
 
@@ -34,6 +35,7 @@
 11. [wordpress.md](wordpress.md) when you want to run a real workload on it.
 12. [headlamp.md](headlamp.md) when you want a lightweight web UI over the cluster.
 13. [gitops.md](gitops.md) when reconciling add-ons and workloads from Git with Argo CD and Sealed Secrets.
+14. [ax.md](ax.md) when running sandboxed AI agent tasks with Agent Substrate and AX.
 
 Use [manual-setup.md](manual-setup.md) as a reference for the bootstrap, or when
 building the cluster without the automation.

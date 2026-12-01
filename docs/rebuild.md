@@ -111,6 +111,9 @@ this also removes the Cinder volumes:
 kubectl get pvc --all-namespaces
 kubectl delete pvc --all-namespaces --all
 ```
+(When running manually without `scripts/pre-destroy.sh`, also delete any
+`workerpools.ate.dev` and workloads in `ax-system`, `ate-system`, and
+`podcertificate-controller-system` before deleting those namespaces.)
 
 Claims using `csi-cinder-sc-retain` keep their volumes by design. Delete those
 volumes manually if they are no longer needed:

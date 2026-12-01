@@ -1,0 +1,279 @@
+apiVersion: v1
+data:
+  pg_hba.conf: '# Local socket access is limited to processes in this pod and is used
+    by
+
+    # health checks, the workload''s idempotent database bootstrap, and the
+
+    # tls-reloader sidecar''s configuration reloads.
+
+    local all all trust
+
+    # The setup user is local-only; application pods never receive it.
+
+    hostssl all postgres all reject
+
+    # Client certificate CNs must match the requested database username.
+
+    hostssl atepg substrate_owner_user,substrate_readwrite_user all cert
+
+    '
+  postgresql.conf: 'listen_addresses = ''*''
+
+    ssl = on
+
+    ssl_cert_file = ''/run/servicedns.podcert.ate.dev/credential-bundle.pem''
+
+    ssl_key_file = ''/run/servicedns.podcert.ate.dev/credential-bundle.pem''
+
+    ssl_ca_file = ''/run/postgres.podcert.ate.dev/trust-bundle.pem''
+
+    hba_file = ''/etc/postgresql/pg_hba.conf''
+
+    '
+  reload-tls.sh: "# PostgreSQL opens ssl_cert_file, ssl_key_file and ssl_ca_file at\
+    \ startup\n# and on SIGHUP, and nowhere else. The kubelet replaces the projected\
+    \ pod\n# certificate in place about 30 minutes before it expires, so without this\n\
+    # loop the server keeps presenting the certificate it booted with until it\n#\
+    \ expires about a day later and every client stops trusting it.\nset -eu\n\n#\
+    \ As PID 1 this shell only sees SIGTERM if a handler is installed, and only\n\
+    # acts on it between commands, so the sleep below runs in the background\n# and\
+    \ is waited on. Without both halves the pod takes the full termination\n# grace\
+    \ period to go away.\ntrap 'exit 0' TERM INT\n\nCERT=/run/servicedns.podcert.ate.dev/credential-bundle.pem\n\
+    CA=/run/postgres.podcert.ate.dev/trust-bundle.pem\n\n# Comfortably inside the\
+    \ 30m headroom (notAfter - beginRefreshAt) that\n# cmd/podcertcontroller/internal/servicednssigner/servicednssigner.go\n\
+    # leaves; hashing two small files costs nothing.\nINTERVAL=60\n\nreloaded=\"\"\
+    \nwhile true; do\n  current=\"$(sha256sum \"${CERT}\" \"${CA}\" /etc/postgresql/pg_hba.conf)\"\
+    \n  # Reloading fails until the server is accepting connections, which is\n  #\
+    \ where every pod starts out, so only record a hash once it has worked.\n  # Starting\
+    \ empty also means a restart of this container costs one\n  # redundant reload\
+    \ rather than a missed one.\n  if [ \"${current}\" != \"${reloaded}\" ] \\\n \
+    \   && psql -U \"${POSTGRES_USER}\" -d postgres -Atc 'SELECT pg_reload_conf()'\
+    \ >/dev/null 2>&1; then\n    reloaded=\"${current}\"\n    echo \"$(date -u +%FT%TZ)\
+    \ reloaded TLS configuration\"\n  fi\n  sleep \"${INTERVAL}\" &\n  wait $!\ndone\n"
+  setup.sql: "BEGIN;\n-- Copyright 2026 The Agent Substrate Authors\n--\n-- Licensed\
+    \ under the Apache License, Version 2.0 (the \"License\");\n-- you may not use\
+    \ this file except in compliance with the License.\n-- You may obtain a copy of\
+    \ the License at\n--\n--     http://www.apache.org/licenses/LICENSE-2.0\n--\n\
+    -- Unless required by applicable law or agreed to in writing, software\n-- distributed\
+    \ under the License is distributed on an \"AS IS\" BASIS,\n-- WITHOUT WARRANTIES\
+    \ OR CONDITIONS OF ANY KIND, either express or implied.\n-- See the License for\
+    \ the specific language governing permissions and\n-- limitations under the License.\n\
+    \nSELECT\n    set_config('agent_substrate.setup_schema', :'substrate_schema',\
+    \ true) AS schema,\n    set_config('agent_substrate.setup_owner_role', :'substrate_owner_role',\
+    \ true) AS owner_role,\n    set_config('agent_substrate.setup_owner_user', :'substrate_owner_user',\
+    \ true) AS owner_user,\n    set_config('agent_substrate.setup_owner_password',\
+    \ :'substrate_owner_password', true) AS owner_password,\n    set_config('agent_substrate.setup_readwrite_role',\
+    \ :'substrate_readwrite_role', true) AS readwrite_role,\n    set_config('agent_substrate.setup_readwrite_user',\
+    \ :'substrate_readwrite_user', true) AS readwrite_user,\n    set_config('agent_substrate.setup_readwrite_password',\
+    \ :'substrate_readwrite_password', true) AS readwrite_password\n\\gset\n\nDO $setup$\n\
+    DECLARE\n    schema_name text := current_setting('agent_substrate.setup_schema');\n\
+    \    owner_role text := current_setting('agent_substrate.setup_owner_role');\n\
+    \    owner_user text := current_setting('agent_substrate.setup_owner_user');\n\
+    \    owner_password text := NULLIF(current_setting('agent_substrate.setup_owner_password'),\
+    \ '');\n    readwrite_role text := current_setting('agent_substrate.setup_readwrite_role');\n\
+    \    readwrite_user text := current_setting('agent_substrate.setup_readwrite_user');\n\
+    \    readwrite_password text := NULLIF(current_setting('agent_substrate.setup_readwrite_password'),\
+    \ '');\n    managed record;\n    role_attrs record;\n    schema_owner text;\n\
+    BEGIN\n    PERFORM pg_advisory_xact_lock(hashtextextended('agent-substrate:setup:'\
+    \ || schema_name, 0));\n\n    FOR managed IN SELECT * FROM (VALUES\n        (owner_role,\
+    \ false, NULL::text),\n        (readwrite_role, false, NULL::text),\n        (owner_user,\
+    \ true, owner_password),\n        (readwrite_user, true, readwrite_password)\n\
+    \    ) AS roles(name, can_login, password) LOOP\n        SELECT rolcanlogin, rolsuper,\
+    \ rolcreatedb, rolcreaterole, rolreplication, rolinherit\n          INTO role_attrs\
+    \ FROM pg_roles WHERE rolname = managed.name;\n        IF NOT FOUND THEN\n   \
+    \         IF managed.can_login THEN\n                EXECUTE format('CREATE ROLE\
+    \ %I LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION', managed.name);\n\
+    \            ELSE\n                EXECUTE format('CREATE ROLE %I NOLOGIN NOSUPERUSER\
+    \ NOCREATEDB NOCREATEROLE NOREPLICATION', managed.name);\n            END IF;\n\
+    \        ELSIF role_attrs.rolcanlogin <> managed.can_login OR role_attrs.rolsuper\n\
+    \           OR role_attrs.rolcreatedb OR role_attrs.rolcreaterole OR role_attrs.rolreplication\n\
+    \           OR (managed.can_login AND role_attrs.rolinherit) THEN\n          \
+    \  RAISE EXCEPTION 'managed PostgreSQL role \"%\" conflicts with the required\
+    \ attributes', managed.name;\n        END IF;\n        IF managed.can_login THEN\n\
+    \            EXECUTE format('ALTER ROLE %I PASSWORD %L', managed.name, managed.password);\n\
+    \        END IF;\n    END LOOP;\n\n    EXECUTE format('GRANT %I TO %I', owner_role,\
+    \ owner_user);\n    EXECUTE format('GRANT %I TO %I', readwrite_role, readwrite_user);\n\
+    \n    SELECT pg_get_userbyid(nspowner) INTO schema_owner FROM pg_namespace WHERE\
+    \ nspname = schema_name;\n    IF NOT FOUND THEN\n        EXECUTE format('CREATE\
+    \ SCHEMA %I AUTHORIZATION %I', schema_name, owner_role);\n    ELSIF schema_owner\
+    \ <> owner_role THEN\n        RAISE EXCEPTION 'PostgreSQL schema \"%\" is owned\
+    \ by \"%\", not \"%\"', schema_name, schema_owner, owner_role;\n    END IF;\n\n\
+    \    REVOKE CREATE ON SCHEMA public FROM PUBLIC;\n    EXECUTE format('REVOKE ALL\
+    \ ON SCHEMA %I FROM PUBLIC', schema_name);\n    EXECUTE format('GRANT USAGE ON\
+    \ SCHEMA %I TO %I', schema_name, readwrite_role);\n    EXECUTE format('ALTER DEFAULT\
+    \ PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT, INSERT, UPDATE, DELETE ON\
+    \ TABLES TO %I', owner_role, schema_name, readwrite_role);\n    EXECUTE format('ALTER\
+    \ DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT USAGE, SELECT, UPDATE ON SEQUENCES\
+    \ TO %I', owner_role, schema_name, readwrite_role);\n    EXECUTE format('ALTER\
+    \ DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT EXECUTE ON ROUTINES TO %I',\
+    \ owner_role, schema_name, readwrite_role);\n    EXECUTE format('ALTER DEFAULT\
+    \ PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT USAGE ON TYPES TO %I', owner_role,\
+    \ schema_name, readwrite_role);\nEND\n$setup$;\n\nCOMMIT;\n"
+kind: ConfigMap
+metadata:
+  name: postgres-config
+  namespace: ate-system
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: ate-system
+spec:
+  clusterIP: None
+  ports:
+  - name: postgres
+    port: 5432
+    targetPort: 5432
+  selector:
+    app: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: ate-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  serviceName: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+      - args:
+        - -c
+        - config_file=/etc/postgresql/postgresql.conf
+        env:
+        - name: POSTGRES_DB
+          value: atepg
+        - name: POSTGRES_USER
+          value: postgres
+        - name: POSTGRES_HOST_AUTH_METHOD
+          value: trust
+        - name: PGDATA
+          value: /var/lib/postgresql/data/pgdata
+        image: postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+        lifecycle:
+          postStart:
+            exec:
+              command:
+              - /bin/sh
+              - -ec
+              - "until psql -U \"${POSTGRES_USER}\" -d postgres -Atc 'SELECT 1' >/dev/null\
+                \ 2>&1; do\n  sleep 1\ndone\nif ! psql -U \"${POSTGRES_USER}\" -d\
+                \ postgres -Atc \\\n  \"SELECT 1 FROM pg_database WHERE datname =\
+                \ 'atepg'\" | grep -qx 1; then\n  createdb -U \"${POSTGRES_USER}\"\
+                \ atepg\nfi\npsql --no-psqlrc --set=ON_ERROR_STOP=1 --username \"\
+                ${POSTGRES_USER}\" --dbname atepg --set=substrate_schema=substrate\
+                \ --set=substrate_owner_role=substrate_owner --set=substrate_owner_user=substrate_owner_user\
+                \ --set=substrate_owner_password= --set=substrate_readwrite_role=substrate_readwrite\
+                \ --set=substrate_readwrite_user=substrate_readwrite_user --set=substrate_readwrite_password=\
+                \ -f /etc/postgresql/setup.sql\n"
+        livenessProbe:
+          exec:
+            command:
+            - /bin/sh
+            - -ec
+            - pg_isready -U "${POSTGRES_USER}" -d postgres
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        name: postgres
+        ports:
+        - containerPort: 5432
+          name: postgres
+        readinessProbe:
+          exec:
+            command:
+            - /bin/sh
+            - -ec
+            - nc -z 127.0.0.1 5432
+          initialDelaySeconds: 2
+          periodSeconds: 2
+        resources:
+          limits:
+            cpu: '2'
+            memory: 2Gi
+          requests:
+            cpu: 250m
+            memory: 1Gi
+        volumeMounts:
+        - mountPath: /etc/postgresql
+          name: config
+        - mountPath: /run/servicedns.podcert.ate.dev
+          name: servicedns
+          readOnly: true
+        - mountPath: /run/postgres.podcert.ate.dev
+          name: postgres-ca
+          readOnly: true
+        - mountPath: /var/run/postgresql
+          name: socket
+        - mountPath: /var/lib/postgresql/data
+          name: data
+      initContainers:
+      - command:
+        - /bin/sh
+        - /etc/postgresql/reload-tls.sh
+        env:
+        - name: POSTGRES_USER
+          value: postgres
+        image: postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+        name: tls-reloader
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+        restartPolicy: Always
+        securityContext:
+          runAsUser: 70
+        volumeMounts:
+        - mountPath: /etc/postgresql
+          name: config
+        - mountPath: /run/servicedns.podcert.ate.dev
+          name: servicedns
+          readOnly: true
+        - mountPath: /run/postgres.podcert.ate.dev
+          name: postgres-ca
+          readOnly: true
+        - mountPath: /var/run/postgresql
+          name: socket
+      securityContext:
+        fsGroup: 70
+        fsGroupChangePolicy: OnRootMismatch
+      volumes:
+      - configMap:
+          name: postgres-config
+        name: config
+      - name: servicedns
+        projected:
+          defaultMode: 384
+          sources:
+          - podCertificate:
+              credentialBundlePath: credential-bundle.pem
+              keyType: ECDSAP256
+              signerName: servicedns.podcert.ate.dev/identity
+      - emptyDir: {}
+        name: socket
+      - name: postgres-ca
+        projected:
+          sources:
+          - clusterTrustBundle:
+              labelSelector:
+                matchLabels:
+                  podcert.ate.dev/canarying: live
+              path: trust-bundle.pem
+              signerName: postgres.podcert.ate.dev/identity
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      resources:
+        requests:
+          storage: 1Gi

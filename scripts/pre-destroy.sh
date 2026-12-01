@@ -32,12 +32,17 @@ fi
 kubectl -n monitoring delete deploy/kube-prometheus-stack-operator --ignore-not-found --wait=true
 kubectl -n monitoring delete prometheus,alertmanager,sts,deploy,ds --all --ignore-not-found --wait=true
 kubectl -n wordpress delete deploy --all --ignore-not-found --wait=true
+if kubectl get crd workerpools.ate.dev >/dev/null 2>&1; then
+  kubectl delete workerpools.ate.dev --all-namespaces --all --ignore-not-found --wait=true
+fi
+kubectl -n ax-system delete sts,deploy --all --ignore-not-found --wait=true
+kubectl -n ate-system delete sts,deploy,ds --all --ignore-not-found --wait=true
 if helm -n argocd status argocd >/dev/null 2>&1; then
   helm -n argocd uninstall argocd
 fi
 
 echo "==> 5. Deleting workload and add-on namespaces and remaining PVCs"
-kubectl delete namespace wordpress headlamp monitoring argocd --ignore-not-found --wait=true
+kubectl delete namespace wordpress headlamp monitoring ax-system ate-workers ate-system podcertificate-controller-system argocd --ignore-not-found --wait=true
 
 kubectl delete pvc --all-namespaces --all --wait=true
 

@@ -228,6 +228,7 @@ write_files:
       net.bridge.bridge-nf-call-iptables = 1
       net.bridge.bridge-nf-call-ip6tables = 1
       net.ipv4.ip_forward = 1
+      net.ipv4.conf.all.proxy_arp = 1
       SYSCTL
       sed -ri 's/^#?net\.ipv4\.ip_forward\s*=.*/net.ipv4.ip_forward = 1/' /etc/sysctl.conf
       sysctl --system
@@ -297,6 +298,10 @@ write_files:
             value: "5"
           - name: audit-log-format
             value: json
+          - name: feature-gates
+            value: ClusterTrustBundle=true,ClusterTrustBundleProjection=true,PodCertificateRequest=true
+          - name: runtime-config
+            value: certificates.k8s.io/v1beta1=true
         extraVolumes:
           - name: audit-policy
             hostPath: /etc/kubernetes/audit/policy.yaml
@@ -314,6 +319,8 @@ write_files:
         extraArgs:
           - name: bind-address
             value: 0.0.0.0
+          - name: feature-gates
+            value: ClusterTrustBundle=true,ClusterTrustBundleProjection=true,PodCertificateRequest=true
       scheduler:
         extraArgs:
           - name: bind-address
@@ -328,6 +335,10 @@ write_files:
       kind: KubeletConfiguration
       cgroupDriver: systemd
       seccompDefault: true
+      featureGates:
+        ClusterTrustBundle: true
+        ClusterTrustBundleProjection: true
+        PodCertificateRequest: true
       # kubelet's default backoff doubles to a 5 minute ceiling. A 40 second
       # apiserver restart leaves the CCM, cert-manager, and Fleet containers
       # crash-looping for ~5 minutes before they even try again. 60s keeps

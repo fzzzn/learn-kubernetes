@@ -12,11 +12,12 @@ commands against a live cluster.
   policy, kubeadm, Gateway API CRDs, Cilium, CCM, Cinder CSI). Changing
   Kubernetes behaviour usually means editing this file, not a separate manifest.
 - `manifests/` - Post-bootstrap cluster add-on manifests, Helm values, and
-  Argo CD App-of-Apps definitions (`argocd/`, `cert-manager/`, `headlamp/`,
-  `metrics-server/`, `observability/`, `sealed-secrets/`, `security/`). Nothing
-  here is applied by cloud-init; `scripts/install-addons.sh` bootstraps
-  Sealed Secrets and Argo CD, which reconciles the rest from `origin/main`, and
-  `scripts/pre-destroy.sh` tears them down in order.
+  Argo CD App-of-Apps definitions (`agent-substrate/`, `argocd/`, `ax/`,
+  `cert-manager/`, `headlamp/`, `metrics-server/`, `observability/`,
+  `sealed-secrets/`, `security/`). Nothing here is applied by cloud-init;
+  `scripts/install-addons.sh` bootstraps Sealed Secrets and Argo CD, which
+  reconciles the rest from `origin/main`, and `scripts/pre-destroy.sh` tears
+  them down in order.
 - `workloads/` - Application workloads (`wordpress/`), kept separate from
   cluster add-ons so `manifests/` applies cleanly without any app deployed.
 - `docs/` - English prose. `docs/README.md` is the index; `readme.md` is the

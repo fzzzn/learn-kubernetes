@@ -37,6 +37,7 @@ add-ons and workloads via GitOps (Sealed Secrets + Argo CD), run
 | [docs/wordpress.md](docs/wordpress.md) | WordPress and MariaDB, exposed over HTTPS with upgrades. |
 | [docs/headlamp.md](docs/headlamp.md) | Headlamp web UI, exposed through the same Gateway. |
 | [docs/gitops.md](docs/gitops.md) | Argo CD App-of-Apps and Sealed Secrets GitOps workflow. |
+| [docs/ax.md](docs/ax.md) | Agent Substrate and Google AX sandboxed agent runtime. |
 
 ## Repository layout
 
@@ -46,7 +47,9 @@ infra/                    OpenTofu configuration
   cloud-init/             First-boot node bootstrap
   *.tf                    Network, compute, security, variables, outputs
 manifests/                Cluster add-on manifests, Helm values, and Argo CD apps
+  agent-substrate/        Agent Substrate CRDs, PKI SealedSecrets, platform, and WorkerPool
   argocd/                 Argo CD values, Gateway routes, and App-of-Apps
+  ax/                     AX control plane (ax-server, ax-postgres, SealedSecret)
   cert-manager/           cert-manager Helm values (Gateway API HTTP-01 solver)
   headlamp/               Headlamp web UI values, TLS Certificate, and HTTPRoutes
   metrics-server/         metrics API for kubectl top and HPA
