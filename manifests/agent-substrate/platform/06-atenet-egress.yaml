@@ -342,7 +342,7 @@ data:
     \                name: egress_dns_cache\n                # V4_ONLY resolves nothing\
     \ on an IPv6-only cluster. ALL\n                # returns both families and enables\
     \ Happy Eyeballs, so\n                # neither family is stranded.\n        \
-    \        dns_lookup_family: ALL\n          - name: envoy.filters.http.router\n\
+    \        dns_lookup_family: V4_ONLY\n          - name: envoy.filters.http.router\n\
     \            typed_config:\n              \"@type\": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router\n\
     \      # REQUIRED. Without it an sdsmint outage does not fail a\n      # first-contact\
     \ handshake, it pauses it forever.\n      transport_socket_connect_timeout: 5s\n\
@@ -462,7 +462,7 @@ data:
     \        # slot in the DNS cache all actors share.\n          - name: envoy.filters.http.dynamic_forward_proxy\n\
     \            typed_config:\n              \"@type\": type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig\n\
     \              allow_dynamic_host_from_filter_state: true\n              dns_cache_config:\n\
-    \                name: egress_dns_cache\n                dns_lookup_family: ALL\n\
+    \                name: egress_dns_cache\n                dns_lookup_family: V4_ONLY\n\
     \          - name: envoy.filters.http.router\n            typed_config:\n    \
     \          \"@type\": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router\n\
     \n    # The passthrough chain, selected by the module's \"passthrough\" verdict.\n\
@@ -472,7 +472,7 @@ data:
     \    - name: egress_passthrough\n      filters:\n      - name: envoy.filters.network.sni_dynamic_forward_proxy\n\
     \        typed_config:\n          \"@type\": type.googleapis.com/envoy.extensions.filters.network.sni_dynamic_forward_proxy.v3.FilterConfig\n\
     \          dns_cache_config:\n            name: egress_dns_cache\n           \
-    \ dns_lookup_family: ALL\n          # Fallback when envoy.upstream.dynamic_port\
+    \ dns_lookup_family: V4_ONLY\n          # Fallback when envoy.upstream.dynamic_port\
     \ is absent; the CONNECT\n          # leg always sets it.\n          port_value:\
     \ 443\n      - name: envoy.filters.network.tcp_proxy\n        typed_config:\n\
     \          \"@type\": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy\n\
@@ -584,7 +584,7 @@ data:
     \      name: envoy.clusters.dynamic_forward_proxy\n      typed_config:\n     \
     \   \"@type\": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig\n\
     \        dns_cache_config:\n          name: egress_dns_cache\n          dns_lookup_family:\
-    \ ALL\n    # The MITM must not weaken upstream authentication. Envoy decrypted\
+    \ V4_ONLY\n    # The MITM must not weaken upstream authentication. Envoy decrypted\
     \ the\n    # actor's TLS with a leaf of its own; it still sends the real SNI here\n\
     \    # and still validates the real origin's certificate against the public\n\
     \    # roots. Without this the re-originated request would leave the pod in\n\
@@ -606,7 +606,7 @@ data:
     \      name: envoy.clusters.dynamic_forward_proxy\n      typed_config:\n     \
     \   \"@type\": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig\n\
     \        dns_cache_config:\n          name: egress_dns_cache\n          dns_lookup_family:\
-    \ ALL\n    typed_extension_protocol_options:\n      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:\n\
+    \ V4_ONLY\n    typed_extension_protocol_options:\n      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:\n\
     \        \"@type\": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions\n\
     \        upstream_http_protocol_options:\n          auto_sni: true\n         \
     \ auto_san_validation: true\n        auto_config:\n          http_protocol_options:\
@@ -626,7 +626,7 @@ data:
     \        max_requests: 65536\n    cluster_type:\n      name: envoy.clusters.dynamic_forward_proxy\n\
     \      typed_config:\n        \"@type\": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig\n\
     \        dns_cache_config:\n          name: egress_dns_cache\n          dns_lookup_family:\
-    \ ALL\n        # Envoy refuses to build a dynamic forward proxy cluster without\n\
+    \ V4_ONLY\n        # Envoy refuses to build a dynamic forward proxy cluster without\n\
     \        # auto_sni and auto_san_validation unless this is set, because for\n\
     \        # the usual TLS case resolving the host from a header and then not\n\
     \        # validating against it is a real hole. There is no upstream TLS on\n\
@@ -645,7 +645,7 @@ data:
     \      name: envoy.clusters.dynamic_forward_proxy\n      typed_config:\n     \
     \   \"@type\": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig\n\
     \        dns_cache_config:\n          name: egress_dns_cache\n          dns_lookup_family:\
-    \ ALL\n\n  #ATE_MITM_EXTPROC_CLUSTER -- Don't modify this line.\n"
+    \ V4_ONLY\n\n  #ATE_MITM_EXTPROC_CLUSTER -- Don't modify this line.\n"
   sds-servicedns-cert.yaml: "resources:\n- \"@type\": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret\n\
     \  name: servicedns_serving_cert\n  tls_certificate:\n    certificate_chain: {\
     \ filename: /run/servicedns.podcert.ate.dev/credential-bundle.pem }\n    private_key:\
@@ -679,6 +679,8 @@ spec:
       app: atenet-egress
   template:
     metadata:
+      annotations:
+        ate.dev/envoy-config: v4-only
       labels:
         app: atenet-egress
     spec:
