@@ -1,0 +1,20 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: agentforge
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/fzzzn/learn-kubernetes.git
+    targetRevision: main
+    path: workloads/agentforge
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: agentforge
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

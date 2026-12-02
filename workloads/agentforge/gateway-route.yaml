@@ -1,0 +1,51 @@
+# Exposes AgentForge through the shared `public` Gateway in `monitoring`
+# (`manifests/observability/gateway.yaml`), so it shares the same Octavia load
+# balancer and floating IP as the cluster UIs.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: agentforge-tls
+  namespace: monitoring
+spec:
+  secretName: agentforge-tls
+  dnsNames:
+    - agentforge.local.my.id
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: agentforge
+  namespace: agentforge
+spec:
+  parentRefs:
+    - name: public
+      namespace: monitoring
+      sectionName: agentforge-https
+  hostnames:
+    - agentforge.local.my.id
+  rules:
+    - backendRefs:
+        - name: agentforge
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: agentforge-redirect
+  namespace: agentforge
+spec:
+  parentRefs:
+    - name: public
+      namespace: monitoring
+      sectionName: agentforge-http
+  hostnames:
+    - agentforge.local.my.id
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301

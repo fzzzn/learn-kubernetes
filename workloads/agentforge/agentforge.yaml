@@ -1,0 +1,141 @@
+# AgentForge multi-user SaaS control plane backed by SQLite (WAL) and volume
+# artifact storage on a 10Gi Cinder PVC (`csi-cinder-sc-retain`).
+#
+# Reconciled from origin/main by Argo CD (`manifests/argocd/apps/agentforge.yaml`).
+# Uses `strategy: Recreate` because ReadWriteOnce Cinder volumes cannot attach
+# to two pods simultaneously.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agentforge
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: agentforge-data
+  namespace: agentforge
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: csi-cinder-sc-retain
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agentforge
+  namespace: agentforge
+  labels:
+    app: agentforge
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: agentforge
+  template:
+    metadata:
+      labels:
+        app: agentforge
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: server
+          image: ghcr.io/fzzzn/agentforge:v0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8090
+          envFrom:
+            - secretRef:
+                name: agentforge-config
+                optional: true
+          env:
+            - name: ADDR
+              value: ":8090"
+            - name: PUBLIC_URL
+              value: "https://agentforge.local.my.id"
+            - name: COOKIE_SECURE
+              value: "true"
+            - name: TRUST_PROXY
+              value: "true"
+            - name: LOG_FORMAT
+              value: json
+            - name: DATA_DIR
+              value: /data
+            - name: STORAGE_BACKEND
+              value: volume
+            - name: MAX_CONCURRENT_JOBS
+              value: "2"
+            - name: JOB_TIMEOUT_SEC
+              value: "180"
+            - name: AX_SERVER
+              value: "http://ax-server.ax-system.svc.cluster.local:8080"
+            - name: AX_ATESPACE
+              value: default
+            - name: AX_WORKSPACE
+              value: omp-9router
+            - name: AX_GATEWAY
+              value: nine-router
+            - name: AX_MODEL
+              value: nine-router/deepseek-v4.1-flash-1017
+            - name: AX_RUNNER_IMAGE
+              value: ghcr.io/google/ax/ax-runner@sha256:0937ebe5ad2d8db6bb25e88ded44d2d65de1b1bd8f0a9a97c6bb3787407d9947
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: agentforge-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agentforge
+  namespace: agentforge
+  labels:
+    app: agentforge
+spec:
+  type: ClusterIP
+  selector:
+    app: agentforge
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
