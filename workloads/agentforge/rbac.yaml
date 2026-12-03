@@ -1,0 +1,83 @@
+# Least-privilege RBAC for AgentForge (`ax ssh` mTLS tunnel to `atenet-router`).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agentforge
+  namespace: agentforge
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: agentforge-atenet-portforward
+  namespace: ate-system
+rules:
+  - apiGroups: [""]
+    resources: ["services"]
+    resourceNames: ["atenet-router"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/portforward"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: agentforge-atenet-portforward
+  namespace: ate-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: agentforge-atenet-portforward
+subjects:
+  - kind: ServiceAccount
+    name: agentforge
+    namespace: agentforge
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: agentforge-ax-ssh-podcert
+  namespace: ax-system
+rules:
+  - apiGroups: ["certificates.k8s.io"]
+    resources: ["podcertificaterequests"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: agentforge-ax-ssh-podcert
+  namespace: ax-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: agentforge-ax-ssh-podcert
+subjects:
+  - kind: ServiceAccount
+    name: agentforge
+    namespace: agentforge
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: agentforge-clustertrustbundle-reader
+rules:
+  - apiGroups: ["certificates.k8s.io"]
+    resources: ["clustertrustbundles"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: agentforge-clustertrustbundle-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: agentforge-clustertrustbundle-reader
+subjects:
+  - kind: ServiceAccount
+    name: agentforge
+    namespace: agentforge

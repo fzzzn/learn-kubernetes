@@ -46,6 +46,7 @@ spec:
       labels:
         app: agentforge
     spec:
+      serviceAccountName: agentforge
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -82,6 +83,8 @@ spec:
               value: "180"
             - name: AX_SERVER
               value: "http://ax-server.ax-system.svc.cluster.local:8080"
+            - name: AX_HOME
+              value: /data/.ax
             - name: AX_ATESPACE
               value: default
             - name: AX_WORKSPACE
