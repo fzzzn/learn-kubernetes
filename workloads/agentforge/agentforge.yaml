@@ -93,6 +93,12 @@ spec:
               value: nine-router
             - name: AX_MODEL
               value: nine-router/deepseek-v4.1-flash-1017
+            - name: OPENAI_BASE_URL
+              value: "https://ai-api.local.my.id/v1"
+            - name: OPENAI_MODELS
+              value: "deepseek-v4.1-flash-1017"
+            - name: DEFAULT_MODEL
+              value: "openai/deepseek-v4.1-flash-1017"
             - name: AX_RUNNER_IMAGE
               value: ghcr.io/google/ax/ax-runner@sha256:0937ebe5ad2d8db6bb25e88ded44d2d65de1b1bd8f0a9a97c6bb3787407d9947
           securityContext:
