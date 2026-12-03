@@ -53,7 +53,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: server
-          image: ghcr.io/fzzzn/agentforge:v0.2.1
+          image: ghcr.io/fzzzn/agentforge:v0.2.2
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -67,6 +67,8 @@ spec:
               value: ":8090"
             - name: PUBLIC_URL
               value: "https://agentforge.local.my.id"
+            - name: PREVIEW_ORIGIN
+              value: "https://preview.agentforge.local.my.id"
             - name: COOKIE_SECURE
               value: "true"
             - name: TRUST_PROXY

@@ -307,6 +307,33 @@ spec:
         certificateRefs:
           - kind: Secret
             name: agentforge-tls
+    - name: agentforge-preview-http
+      hostname: preview.agentforge.local.my.id
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: [agentforge, monitoring]
+    - name: agentforge-preview-https
+      hostname: preview.agentforge.local.my.id
+      protocol: HTTPS
+      port: 443
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: agentforge
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: agentforge-preview-tls
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute

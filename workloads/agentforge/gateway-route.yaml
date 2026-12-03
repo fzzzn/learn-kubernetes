@@ -49,3 +49,52 @@ spec:
           requestRedirect:
             scheme: https
             statusCode: 301
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: agentforge-preview-tls
+  namespace: monitoring
+spec:
+  secretName: agentforge-preview-tls
+  dnsNames:
+    - preview.agentforge.local.my.id
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: agentforge-preview
+  namespace: agentforge
+spec:
+  parentRefs:
+    - name: public
+      namespace: monitoring
+      sectionName: agentforge-preview-https
+  hostnames:
+    - preview.agentforge.local.my.id
+  rules:
+    - backendRefs:
+        - name: agentforge
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: agentforge-preview-redirect
+  namespace: agentforge
+spec:
+  parentRefs:
+    - name: public
+      namespace: monitoring
+      sectionName: agentforge-preview-http
+  hostnames:
+    - preview.agentforge.local.my.id
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
